@@ -100,6 +100,9 @@ def validate_capture(cfg: dict) -> list[str]:
             errs.append(f"{where}: a clip's role is one of {CLIP_ROLES}")
         if m.get("kind") == "photo" and role not in (None,) + PHOTO_ROLES:
             errs.append(f"{where}: a photo's role is one of {PHOTO_ROLES}")
+        if "focal_35mm" in m and (not isinstance(m["focal_35mm"], (int, float)) or m["focal_35mm"] <= 0):
+            errs.append(f"{where}: focal_35mm (the 35 mm-equivalent focal the phone recorded, by the diagonal) "
+                        "must be positive")
         if role == "running":
             walks = [x.get("id") for x in media if x.get("kind") == "clip" and x.get("role", "walk") == "walk"]
             if m.get("register_to") not in walks:
@@ -143,6 +146,16 @@ def validate_capture(cfg: dict) -> list[str]:
             errs.append(f"{where}: id missing")
         if ln.get("kind") == "circle" and ln.get("axis") not in (None, "horizontal", "vertical"):
             errs.append(f"{where}: axis, if given, is horizontal or vertical")
+    for i, pc_ in enumerate(cfg.get("part_checks", [])):
+        where = f"part_checks[{i}]"
+        if not pc_.get("id") or not pc_.get("dimension"):
+            errs.append(f"{where}: id and dimension (the key the build script declares) are needed")
+        if not isinstance(pc_.get("length_m"), (int, float)) or pc_["length_m"] <= 0:
+            errs.append(f"{where}: length_m must be positive")
+        if not isinstance(pc_.get("sigma_m"), (int, float)) or pc_["sigma_m"] <= 0:
+            errs.append(f"{where}: sigma_m (its 1-sigma uncertainty) must be positive")
+        if not pc_.get("source"):
+            errs.append(f"{where}: source missing (who measured it, how)")
     up = cfg.get("up")
     if up is not None:
         if up.get("method") == "plane-region":

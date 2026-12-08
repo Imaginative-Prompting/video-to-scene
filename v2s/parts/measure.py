@@ -50,3 +50,4 @@ def spread(values: np.ndarray, lo: float = 5, hi: float = 95) -> tuple[float, fl
     if len(values) == 0:
         return float("nan"), float("nan"), 0
     return float(np.percentile(values, lo)), float(np.percentile(values, hi)), int(len(values))
+

@@ -35,3 +35,8 @@ gates first.**
 13. **Check a count by projecting it back from a solved camera.** The windmill's record said 24 spokes, counted on one
     photo; drawn from the solved camera, 16 radial lines sat on the spokes and 24 fell in the gaps (the Y-braces' rim
     joints had been counted as spokes). v2s's dry run on the sample found it.
+14. **A few bad points can take a whole machine down.** After a re-solve, a few solved points sat within 1 cm of a
+    camera (one at 0.0000). OpenMVS takes each view's depth range from the solved points it sees, and went from 1 GB to
+    40 GB in under a second, 119 GB by the time the GPU queue stopped it. Stage 3 now leaves out points nearer a view
+    than 2% of its median depth (50 of 5,469 on the sample) and says how many. Run heavy tools under a memory ceiling;
+    when one blows up, measure it (footprint every 0.2 s) before blaming the ceiling.

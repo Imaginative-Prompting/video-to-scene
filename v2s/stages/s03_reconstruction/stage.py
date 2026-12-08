@@ -35,6 +35,7 @@ SETTINGS = dict(
     max_image_size=1920,
     number_views=9,               # neighbour views per depth map (OpenMVS --number-views)
     threads=0,                    # 0: all cores
+    near_share=0.02,              # solved points nearer a view than this share of its median depth stay out of stereo
     max_sparse_to_dense_cm=1.5,   # median distance from the solve's points (seen in 3+ frames) to the dense cloud
     min_dense_per_sparse=10,      # the dense cloud must hold at least this many points per solved point
     floor_band_m=0.05,            # the floor check: dense points within this of z = 0 ...
@@ -61,8 +62,26 @@ def pick_views(rec, max_views: int) -> list[str]:
     return [names[i] for i in idx]
 
 
-def workspace(sparse: Path, frames: Path, names: list[str], ws: Path, settings: dict) -> None:
-    """An undistorted COLMAP workspace (images/, sparse/, stereo/) of just these views."""
+def near_points(rec, near_share: float) -> set[int]:
+    """Solved points nearer to a view that sees them than `near_share` of that view's median depth. A phone a metre
+    or more from what it films sees nothing real at a few centimetres; such points are bad triangulations, and
+    OpenMVS takes each view's depth range from them: a point at the camera (depth ~0) made it allocate 119 GB."""
+    bad = set()
+    for im in rec.images.values():
+        if not im.has_pose:
+            continue
+        ids = [p.point3D_id for p in im.points2D if p.has_point3D() and p.point3D_id in rec.points3D]
+        if not ids:
+            continue
+        T = im.cam_from_world()
+        z = (np.array([rec.points3D[i].xyz for i in ids]) @ T.rotation.matrix().T + T.translation)[:, 2]
+        bad.update(i for i, d in zip(ids, z) if d < near_share * float(np.median(z)))
+    return bad
+
+
+def workspace(sparse: Path, frames: Path, names: list[str], ws: Path, settings: dict) -> int:
+    """An undistorted COLMAP workspace (images/, sparse/, stereo/) of just these views. Returns how many solved
+    points were left out as too near a camera (near_points)."""
     rec = pc.Reconstruction(str(sparse))
     keep = set(names)
     for im in list(rec.images.values()):
@@ -71,6 +90,9 @@ def workspace(sparse: Path, frames: Path, names: list[str], ws: Path, settings: 
     for pid in list(rec.point3D_ids()):
         if rec.points3D[pid].track.length() < 2:
             rec.delete_point3D(pid)
+    near = near_points(rec, settings["near_share"])
+    for pid in near:
+        rec.delete_point3D(pid)
     trimmed = ws.parent / "sparse-trimmed"
     if trimmed.exists():
         shutil.rmtree(trimmed)
@@ -81,6 +103,7 @@ def workspace(sparse: Path, frames: Path, names: list[str], ws: Path, settings: 
     pc.undistort_images(str(ws), str(trimmed), str(frames), image_names=names, undistort_options=opts,
                         num_threads=settings["threads"] or -1)
     shutil.rmtree(trimmed)
+    return len(near)
 
 
 def densify(bin_dir: Path, ws: Path, settings: dict, log) -> Path:
@@ -219,7 +242,9 @@ def run(project: Project, out, settings, log) -> dict:
         names = pick_views(rec, settings["max_views"])
         log(f"   {clip}: {len(names)} views to stereo, at most {settings['max_image_size']} px")
         ws = cdir / "ws"
-        workspace(sparse, frames_dir / clip, names, ws, settings)
+        n_near = workspace(sparse, frames_dir / clip, names, ws, settings)
+        gate.info(f"near points {clip}", f"{n_near} solved points left out of stereo: nearer a camera that sees them "
+                                         f"than {100 * settings['near_share']:g}% of its median depth")
         try:
             ply = densify(bin_dir, ws, settings, log)
         except RuntimeError as exc:

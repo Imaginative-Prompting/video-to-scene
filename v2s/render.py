@@ -31,7 +31,7 @@ def part_ids(view: View, meshes: list, size: tuple[int, int], scale: float = 1.0
         if not ok.any():
             continue
         F = F[ok]
-        P = px[F] * scale                         # faces × 3 × 2
+        P = (px[F] - 0.5) * scale                 # faces × 3 × 2; COLMAP's pixel centres (+0.5) to OpenCV's
         inside = ((P[..., 0] > -w) & (P[..., 0] < 2 * w) & (P[..., 1] > -h) & (P[..., 1] < 2 * h)).all(1)
         F, P = F[inside], P[inside]
         tris.append(P)

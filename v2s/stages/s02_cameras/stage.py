@@ -65,7 +65,9 @@ SETTINGS = dict(
 
 
 def _obs(views: dict, by_ord: dict, picks: dict, k: float):
-    """(ordinal, view, proxy-pixel picks) for every picked frame that was solved, and the picked frames that weren't."""
+    """(ordinal, view, proxy-pixel picks) for every picked frame that was solved, and the picked frames that weren't.
+    Picks are in the native frame's pixels with the top-left pixel's centre at (0, 0) (OpenCV, numpy); the solve's
+    cameras put it at (0.5, 0.5) (COLMAP), on the proxy frames: so (pick + 0.5) · k."""
     out, missing = [], []
     for o in sorted(int(x) for x in picks):
         pts = np.asarray(picks.get(str(o), picks.get(o)), float)
@@ -75,7 +77,7 @@ def _obs(views: dict, by_ord: dict, picks: dict, k: float):
             if len(pts):
                 missing.append(o)
         elif len(pts):
-            out.append((o, v, pts * k))
+            out.append((o, v, (pts + 0.5) * k))
     return out, missing
 
 
@@ -348,7 +350,7 @@ def run(project: Project, out, settings, log) -> dict:
             for ln in regions_here["lines"]:
                 row = by_ord.get(int(ln["frame"]))
                 if row and row["file"] in views:
-                    obs.append((views[row["file"]], np.asarray(ln["points"], float) * k))
+                    obs.append((views[row["file"]], (np.asarray(ln["points"], float) + 0.5) * k))  # see _obs
                 else:
                     gate.info(f"horizon frame {ln['frame']}", "not solved: its picks are unused")
             if obs:

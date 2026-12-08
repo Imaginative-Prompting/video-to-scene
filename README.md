@@ -27,7 +27,7 @@ Built in the open, one stage at a time. This table is the truth on the day it wa
 | 6 · mechanism | how fast each joint turns, measured on a clip of it running (registered into the walk) | **works** for speeds (gear ratios: planned) |
 | 7 · scene | ground, surroundings and sky | planned |
 | 8 · app | a three.js viewer: tour, tap a part for its numbers, exploded view, the machine running | planned |
-| 9 · QA | your frame beside the model from the same camera, for every solved camera | planned |
+| 9 · QA | the model against what it never saw: a held-out taped length, a part measured with a tape, and held-out photos registered into the solve with the model drawn from their cameras and scored against the photo's edges | **works** (clash and load: planned) |
 
 `v2s run` passes over a stage that isn't built yet, says so, and lists it as UNPROVEN at the end. It never writes
 placeholder output.

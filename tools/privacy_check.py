@@ -72,7 +72,7 @@ def main() -> int:
     for p in media:
         tags = subprocess.run(["exiftool", "-a", "-G1", "-s", str(p)], capture_output=True, text=True).stdout
         bad = [ln.split(":")[0].strip() for ln in tags.splitlines()
-               if MEDIA_TAGS.search(ln.split(":")[0]) and not ln.startswith(("[ExifTool]", "[System]", "[File]"))
+               if MEDIA_TAGS.search(ln.split(":")[0]) and not ln.startswith(("[ExifTool]", "[System]", "[File]", "[ICC"))
                and "Handler" not in ln and "Compressor" not in ln]
         for tag in bad:
             print(f"{p.relative_to(ROOT)}: tag {tag}")

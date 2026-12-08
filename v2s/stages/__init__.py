@@ -61,8 +61,9 @@ STAGES = [
           "ground, surroundings, water and sky"),
     Stage(8, "app", "App and exporters", False,
           "a phone-first three.js viewer; glTF and Blender exports"),
-    Stage(9, "qa", "QA against the footage", False,
-          "side by side from every solved camera, the geometry gate, clash, load, the ratchet"),
+    Stage(9, "qa", "QA", True,
+          "the model against what it never saw: check lengths, a part measured on the machine, held-out photos with "
+          "the model drawn from their solved cameras"),
 ]
 
 

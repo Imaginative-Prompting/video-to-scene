@@ -70,6 +70,9 @@ def build(ctx):
           joint="wheel", numbers=["wheel:winding-wheel-rim"],
           how=f"outer radius and section from {n_rim:,} red dense points at the rim "
               f"({rim_radial * 100:.1f} × {rim_axial * 100:.1f} cm); centre and axis from stage 2's circle")
+    m.dimension("rim-outer-diameter", 2 * r_hi, f"twice the rim's outer radius ({n_rim:,} red dense points)")
+    m.dimension("handle-tip-diameter", 2 * tip_r, f"across the handle tips ({n_tip:,} white dense points)")
+    m.dimension("hub-diameter", 2 * hub_r, f"twice the hub's radius ({n_hub:,} dense points near the axis)")
     hub_c = C + hub_face / 2 * n
     m.add("hub", "Hub", L.disc(hub_c, n, hub_r, max(hub_face, 0.04) + depth), joint="wheel",
           how=f"radius {hub_r * 100:.0f} cm from {n_hub:,} dense points near the axis; face {hub_face * 100:.1f} cm "

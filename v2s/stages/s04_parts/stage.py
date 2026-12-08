@@ -72,7 +72,8 @@ class BuildContext:
         for o, p in picks.items():
             row = self.by_ord.get(int(o))
             if row and row["file"] in self.views and len(p):
-                obs.append((self.views[row["file"]], np.asarray(p, float).reshape(-1, 2) * self.k))
+                # native OpenCV pixels → the solve's (COLMAP, proxy) pixels, as stage 2's _obs
+                obs.append((self.views[row["file"]], (np.asarray(p, float).reshape(-1, 2) + 0.5) * self.k))
         return obs
 
     def point(self, picks: dict) -> np.ndarray:

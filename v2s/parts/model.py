@@ -49,6 +49,7 @@ class Model:
         self.title = title
         self.parts: list[Part] = []
         self.joints: dict[str, Joint] = {}
+        self.dimensions: dict[str, dict] = {}
 
     def revolute(self, jid: str, point, axis, note: str = "") -> Joint:
         a = np.asarray(axis, float)
@@ -84,6 +85,12 @@ class Model:
                             parent_node_name=f"joint:{p.joint}" if p.joint else None)
         return sc
 
+    def dimension(self, key: str, value_m: float, how: str) -> float:
+        """Declare a named dimension of the model (e.g. "blade-span"), so QA can hold it against a length measured on
+        the real machine that the build never saw (capture.json part_checks). Returns the value."""
+        self.dimensions[key] = dict(value_m=round(float(value_m), 5), how=how)
+        return value_m
+
     def _reach(self, j) -> dict:
         return _reach_of(self.parts, j)
 
@@ -102,8 +109,8 @@ class Model:
                                  point_world=[round(float(x), 6) for x in j.point],
                                  axis_world=[round(float(x), 6) for x in j.axis], **self._reach(j))
                             for j in self.joints.values()])
-        (out / "parts.json").write_text(json.dumps(dict(title=self.title, parts=parts), indent=1, ensure_ascii=False)
-                                        + "\n")
+        (out / "parts.json").write_text(json.dumps(dict(title=self.title, parts=parts, dimensions=self.dimensions),
+                                                   indent=1, ensure_ascii=False) + "\n")
         (out / "mechanism.json").write_text(json.dumps(mech, indent=1, ensure_ascii=False) + "\n")
         return dict(glb=glb, parts=parts, mechanism=mech)
 
