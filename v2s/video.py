@@ -47,6 +47,8 @@ def probe(path: Path) -> dict:
         codec=v.get("codec_name"), stored_size=[w, h], display_size=list(disp), rotation_deg=rotation,
         time_base=v["time_base"], declared_frames=int(v["nb_frames"]) if v.get("nb_frames") else None,
         nominal_fps=num / den if den and num else None, duration_s=float(dur) if dur else None,
+        color_transfer=v.get("color_transfer"), pix_fmt=v.get("pix_fmt"),
+        hdr=v.get("color_transfer") in ("arib-std-b67", "smpte2084"),   # HLG or PQ: decoded without tone mapping
         has_gps=any(any(g in k for g in GPS_KEYS) for k in tags),
         has_device_tags=any(any(t in k.split(".")[-1] for t in DEVICE_KEYS) for k in tags),
     )

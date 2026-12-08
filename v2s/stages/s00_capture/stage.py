@@ -68,6 +68,11 @@ def run(project: Project, out, settings, log) -> dict:
                 gate.passed(name, f"{row['decoded_frames']} frames, {row['duration_s']:.1f} s, "
                                   f"{row['display_size'][0]}×{row['display_size'][1]}"
                                   f"{', variable frame rate' if row['variable_frame_rate'] else ''}")
+            if row.get("hdr"):
+                gate.unproven(f"{item['id']} dynamic range",
+                              f"HDR video ({row['color_transfer']}, {row['pix_fmt']}): frames are decoded without tone "
+                              "mapping, so colours come out flat and colour masks unreliable. Film with HDR Video off, "
+                              "or convert to SDR first")
             if row["blurred_share"] > settings["blurred_share_max"]:
                 reshoot.append(f"{item['id']}: {row['blurred_share']:.0%} of samples blurred; film slower, more light")
             if row["exposure_jumps"] > 2:
