@@ -40,7 +40,7 @@ SETTINGS = dict(
     focal_start_sweep=(0.45, 0.75, 1.2),  # without a lens reference: one mapper run from each start (× the long side;
     #                                       about 16, 27 and 43 mm: a phone's ultra-wide, its main lens, COLMAP's default)
     sift_max_features=8192,
-    exhaustive_up_to=200,         # keyframes; above this, sequential matching with quadratic overlap
+    exhaustive_up_to=300,         # keyframes; above this, sequential. A 92 s walk at 257: 250 in one piece (116 sequential)
     sequential_overlap=20,
     seed=17,
     mapper_runs=3,                # with a lens reference: runs from it (seeds seed, seed+1, …); the best run is kept
@@ -178,7 +178,7 @@ def run(project: Project, out, settings, log) -> dict:
     frames_dir = project.work / "01-frames" / "frames"
     outputs, summary = [], []
     up_cfg = project.config.get("up")
-    for item in project.media("clip"):
+    for item in project.clips("walk"):
         clip = item["id"]
         meta = read_json(frames_dir / clip / "frames.json")
         rows = meta["frames"]

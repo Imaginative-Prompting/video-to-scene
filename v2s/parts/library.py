@@ -15,8 +15,11 @@ def _unit(v) -> np.ndarray:
 
 
 def basis(normal, ref=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """u, v, n: a right-handed frame with n along normal; u is ref projected off n (or any perpendicular)."""
+    """u, v, n: a right-handed frame with n along normal; u is ref projected off n (or any perpendicular, also when
+    ref is nearly along n)."""
     n = _unit(normal)
+    if ref is not None and np.linalg.norm(np.cross(np.asarray(ref, float), n)) < 0.05 * np.linalg.norm(ref):
+        ref = None
     if ref is None:
         ref = [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0]
     u = np.asarray(ref, float) - (np.asarray(ref, float) @ n) * n

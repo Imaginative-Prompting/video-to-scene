@@ -84,6 +84,9 @@ class Model:
                             parent_node_name=f"joint:{p.joint}" if p.joint else None)
         return sc
 
+    def _reach(self, j) -> dict:
+        return _reach_of(self.parts, j)
+
     def export(self, out: Path) -> dict:
         out.mkdir(parents=True, exist_ok=True)
         glb = out / "scene.glb"
@@ -91,15 +94,31 @@ class Model:
         parts = [dict(id=p.id, name=p.name, joint=p.joint, how=p.how, numbers=p.numbers,
                       color=list(p.color) if p.color else None, triangles=int(len(p.mesh.faces)),
                       bounds_m=[[round(float(x), 4) for x in b] for b in p.mesh.bounds]) for p in self.parts]
-        mech = dict(frame="glTF: metres, +Y up; world (+Z up) points map as (x, y, z) → (x, z, −y)",
+        mech = dict(frame="glTF: metres, +Y up; world (+Z up) points map as (x, y, z) → (x, z, −y); *_world: "
+                          "the pipeline's world (+Z up)",
                     joints=[dict(id=j.id, kind=j.kind, node=f"joint:{j.id}", point=to_gltf(j.point),
                                  axis=to_gltf(j.axis), rpm=j.rpm, rpm_source=j.rpm_source, note=j.note,
-                                 parts=[p.id for p in self.parts if p.joint == j.id])
+                                 parts=[p.id for p in self.parts if p.joint == j.id],
+                                 point_world=[round(float(x), 6) for x in j.point],
+                                 axis_world=[round(float(x), 6) for x in j.axis], **self._reach(j))
                             for j in self.joints.values()])
         (out / "parts.json").write_text(json.dumps(dict(title=self.title, parts=parts), indent=1, ensure_ascii=False)
                                         + "\n")
         (out / "mechanism.json").write_text(json.dumps(mech, indent=1, ensure_ascii=False) + "\n")
         return dict(glb=glb, parts=parts, mechanism=mech)
+
+
+def _reach_of(parts, j) -> dict:
+    """How far a joint's parts reach from its axis (radius) and along it (from its point), in metres."""
+    V = [p.mesh.vertices for p in parts if p.joint == j.id]
+    if not V:
+        return {}
+    V = np.concatenate(V) - np.asarray(j.point, float)
+    n = np.asarray(j.axis, float) / np.linalg.norm(j.axis)
+    a = V @ n
+    r = np.linalg.norm(V - a[:, None] * n, axis=1)
+    return dict(radius_m=[round(float(r.min()), 4), round(float(r.max()), 4)],
+                along_m=[round(float(a.min()), 4), round(float(np.median(a)), 4), round(float(a.max()), 4)])
 
 
 def _translate(t) -> np.ndarray:

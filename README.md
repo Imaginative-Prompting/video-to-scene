@@ -21,15 +21,16 @@ Built in the open, one stage at a time. This table is the truth on the day it wa
 | 0 · capture | checks your clips and photos, scores them, says what to film again | **works** |
 | 1 · frames | decodes every frame by its exact presentation time (phone video is variable frame rate) | **works** |
 | 2 · cameras | solves where the phone was, measures the lens, sets true metres and up from what you measured | **works** |
-| 3 · reconstruction | dense points, a gaussian splat, fitted planes and axes, a sheet of measured dimensions | planned |
-| 4 · parts | an inventory of every part, then each one built from a part library to the measurements | planned |
+| 3 · reconstruction | dense points (OpenMVS, run separately), checked against the solve and the floor; a sheet of measured dimensions | **works** (a gaussian splat and fitted axes: planned) |
+| 4 · parts | the machine as named, true-size parts, written as a build script from the measurements; every part checked against the dense points and drawn over the footage; glTF out | **works** (the inventory pass: planned) |
 | 5 · materials and light | textures from the footage, light only from sources the footage shows, baked | planned |
-| 6 · mechanism | joints, gear ratios from counted teeth, speeds measured from the running footage | planned |
+| 6 · mechanism | how fast each joint turns, measured on a clip of it running (registered into the walk) | **works** for speeds (gear ratios: planned) |
 | 7 · scene | ground, surroundings and sky | planned |
 | 8 · app | a three.js viewer: tour, tap a part for its numbers, exploded view, the machine running | planned |
 | 9 · QA | your frame beside the model from the same camera, for every solved camera | planned |
 
-`v2s run` stops at the first stage that isn't built yet and says so. It never writes placeholder output.
+`v2s run` passes over a stage that isn't built yet, says so, and lists it as UNPROVEN at the end. It never writes
+placeholder output.
 
 ## Try it
 

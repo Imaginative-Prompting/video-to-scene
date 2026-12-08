@@ -9,6 +9,8 @@ from pathlib import Path
 
 CAPTURE = "capture.json"
 MEDIA_KINDS = ("clip", "photo")
+CLIP_ROLES = ("walk", "running")      # walk: solved for cameras; running: the machine moving, registered into a walk
+PHOTO_ROLES = ("photo", "heldout")    # heldout: kept out of everything but the scoring (stage 9)
 LENGTH_ROLES = ("scale", "check")
 LENGTH_KINDS = ("distance", "circle")
 
@@ -93,6 +95,20 @@ def validate_capture(cfg: dict) -> list[str]:
             errs.append(f"{where}: file missing")
         if m.get("kind") not in MEDIA_KINDS:
             errs.append(f"{where}: kind must be one of {MEDIA_KINDS}")
+        role = m.get("role")
+        if m.get("kind") == "clip" and role not in (None,) + CLIP_ROLES:
+            errs.append(f"{where}: a clip's role is one of {CLIP_ROLES}")
+        if m.get("kind") == "photo" and role not in (None,) + PHOTO_ROLES:
+            errs.append(f"{where}: a photo's role is one of {PHOTO_ROLES}")
+        if role == "running":
+            walks = [x.get("id") for x in media if x.get("kind") == "clip" and x.get("role", "walk") == "walk"]
+            if m.get("register_to") not in walks:
+                errs.append(f"{where}: a running clip names the walk it registers into (register_to: one of {walks})")
+            if not isinstance(m.get("joint"), str) or not m["joint"]:
+                errs.append(f"{where}: a running clip names the joint it measures (joint: an id from the build)")
+            band = m.get("band_m")
+            if band is not None and not (isinstance(band, list) and len(band) == 2 and 0 <= band[0] < band[1]):
+                errs.append(f"{where}: band_m, if given, is [inner, outer] radius in metres")
         ref = m.get("lens_reference")
         if ref is not None and not (isinstance(ref.get("focal_36mm_eq"), (int, float)) and ref["focal_36mm_eq"] > 0
                                     and isinstance(ref.get("sigma_mm"), (int, float)) and ref["sigma_mm"] > 0
@@ -178,6 +194,13 @@ class Project:
 
     def media(self, kind: str | None = None) -> list[dict]:
         return [m for m in self.config["media"] if kind is None or m["kind"] == kind]
+
+    def clips(self, role: str = "walk") -> list[dict]:
+        """Clips of one role: "walk" (the default role: solved for cameras) or "running"."""
+        return [m for m in self.media("clip") if m.get("role", "walk") == role]
+
+    def photos(self, role: str = "photo") -> list[dict]:
+        return [m for m in self.media("photo") if m.get("role", "photo") == role]
 
     def media_path(self, item: dict) -> Path:
         return (self.root / item["file"]).resolve()

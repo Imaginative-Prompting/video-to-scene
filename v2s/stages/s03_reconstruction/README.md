@@ -26,7 +26,7 @@ and check them.
 3. **Checks.** The solve's own points seen in 3+ frames must sit on the dense cloud; and when stage 2 took up from a
    level surface, the dense points near z = 0 must make a level plane (an independent check of up).
 
-On the sample: 550k points from 39 views in about 5 minutes on a laptop-class CPU, the solve's points a median 0.81 cm
+On the sample: 550k points from 39 views in about 5 minutes on 8 CPU threads (Apple M5 Ultra), the solve's points a median 0.81 cm
 from the dense cloud (the windmill measured 0.89 cm on its drive floor).
 
 **Not yet:** a gaussian splat for look and depth checks (Brush, Apache-2.0), COLMAP patch-match as a second stereo

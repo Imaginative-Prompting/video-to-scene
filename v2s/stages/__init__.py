@@ -55,7 +55,7 @@ STAGES = [
           "cloud and drawn over the footage"),
     Stage(5, "materials-light", "Materials and lighting", False,
           "footage projected onto the model, tileable patches, baked light from real sources"),
-    Stage(6, "mechanism", "Mechanism and rig", False,
+    Stage(6, "mechanism", "Mechanism and rig", True,
           "joints, axes, tooth-count ratios, speeds measured from the video"),
     Stage(7, "scene", "Scene and environment", False,
           "ground, surroundings, water and sky"),
@@ -80,9 +80,10 @@ def load(stage: Stage):
 def code_digest(stage: Stage) -> str:
     """The stage's own code and the shared modules it uses: editing either re-runs the stage."""
     root = Path(__file__).resolve().parent.parent
-    files = sorted(stage.module_dir.glob("*.py")) + [root / f for f in ("geometry.py", "video.py", "project.py",
-                                                                        "gate.py", "plyio.py", "render.py")]
-    files += sorted((root / "parts").glob("*.py"))
+    # the stage's own code and every shared module (cli.py and the runner aside): a change anywhere it could reach
+    # runs it again
+    shared = [f for f in sorted(root.glob("*.py")) if f.name not in ("cli.py", "__main__.py")]
+    files = sorted(stage.module_dir.glob("*.py")) + shared + sorted((root / "parts").glob("*.py"))
     return sha256_json({str(f.relative_to(root)): sha256_file(f) for f in files if f.is_file()})
 
 
@@ -90,8 +91,9 @@ def digest(project: Project, stage: Stage, settings: dict) -> str:
     """What this stage's output depends on: the capture (with any pick files it names, read in), its settings, its
     code, and the stage before it."""
     upstream = None
-    if stage.number > 0:
-        prev = project.stage_state(stage_by_number(stage.number - 1))
+    before = [st for st in STAGES if st.number < stage.number and st.built]
+    if before:  # the nearest built stage before it (unbuilt ones are passed over)
+        prev = project.stage_state(before[-1])
         upstream = prev and prev.get("digest")
     capture = {**project.config, "lengths": project.lengths()}
     build = None
@@ -108,14 +110,18 @@ def run(project: Project, first: int = 0, last: int = 9, force: bool = False, ov
     """Walk the stages from first to last. Returns a process exit code: 0 if every stage ran and nothing failed."""
     overrides = overrides or {}
     unproven_so_far: list[str] = []
+    ran = 0
     for stage in STAGES:
         if not first <= stage.number <= last:
             continue
         log(f"\n== {stage.folder}: {stage.title}")
         if not stage.built:
             log(f"   not built yet: {stage.summary}.")
-            log(f"   Its contract: v2s/stages/{stage.module_dir.name}/README.md. Stopping here.")
-            return 3
+            log(f"   Its contract: v2s/stages/{stage.module_dir.name}/README.md. Passed over; later stages run "
+                "without it.")
+            unproven_so_far.append(f"{stage.folder}: not built")
+            continue
+        ran += 1
         mod = load(stage)
         from_capture = (project.config.get("settings") or {}).get(str(stage.number), {})
         unknown = sorted(set(from_capture) - set(mod.SETTINGS))
@@ -160,7 +166,7 @@ def run(project: Project, first: int = 0, last: int = 9, force: bool = False, ov
         unproven_so_far += [f"{stage.folder}: {c['name']}" for c in gate.checks if c["status"] == UNPROVEN]
     if unproven_so_far:
         log("\nStill UNPROVEN (not passes):\n  " + "\n  ".join(unproven_so_far))
-    return 0
+    return 0 if ran else 3
 
 
 def status(project: Project, log=print) -> None:

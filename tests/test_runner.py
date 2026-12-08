@@ -10,7 +10,7 @@ def project(tmp_path):
     return Project(tmp_path)
 
 
-def test_an_unbuilt_stage_stops_the_run_and_writes_nothing(tmp_path):
+def test_an_unbuilt_stage_alone_runs_nothing_and_writes_nothing(tmp_path):
     p = project(tmp_path)
     lines = []
     first_unbuilt = next(st.number for st in stages.STAGES if not st.built)

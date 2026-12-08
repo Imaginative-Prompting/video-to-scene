@@ -204,7 +204,7 @@ def run(project: Project, out, settings, log) -> dict:
                                     "$V2S_OPENMVS_BIN or the stage's openmvs_bin to the folder holding "
                                     "DensifyPointCloud")
         return dict(gate=gate, outputs=outputs, summary=summary)
-    for item in project.media("clip"):
+    for item in project.clips("walk"):
         clip = item["id"]
         sparse = cams_dir / clip / "sparse"
         if not sparse.exists():

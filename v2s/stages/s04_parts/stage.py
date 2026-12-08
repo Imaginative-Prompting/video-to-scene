@@ -159,7 +159,7 @@ def run(project: Project, out, settings, log) -> dict:
         gate.failed("build script", 'capture.json names no "build" script: stage 4 is where the model is written, '
                                     "part by part, from the measurements (see this stage's README)")
         return dict(gate=gate, outputs=outputs, summary=summary)
-    clips = [m["id"] for m in project.media("clip")]
+    clips = [m["id"] for m in project.clips("walk")]
     clip = settings["clip"] or clips[0]
     ctx = BuildContext(project, clip)
     mod = _load_build(project.root / build_rel)
