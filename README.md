@@ -66,9 +66,11 @@ length sets the scale; the other is held out and only checked. How to film for i
 The sample in [samples/de-kat-winding-wheel](samples/de-kat-winding-wheel) is 3.9 s of De Kat's winding wheel, with
 its rim as the scale and the far horizon for up. On it, stage 2 registers all 39 keyframes at 0.75 px mean
 reprojection, fits the rim to 1.3 px across 39 frames (scale ±3.1%), and puts the phone's 0.5× lens at 15.83–15.89 mm
-(36 mm-equivalent) on every seed. It ends UNPROVEN, honestly: the clip was filmed from one spot, so the lens starts from
-the windmill project's measurement of it on other clips (on its own, this clip lands anywhere from 15.6 to 17.7 mm),
-and there is no second, held-out length to check the scale against.
+(36 mm-equivalent) on every seed. Stage 4 builds the wheel as 51 parts sized to the footage; from a held-out frame's
+camera its silhouette sits about 4 mm from the photo's edges. It doesn't pass, and says why: a second held-out frame,
+blurred by the phone turning, misses the bar (about 6 mm); the clip was filmed from one spot, so the lens starts from
+the windmill project's measurement of it on other clips (on its own, this clip lands anywhere from 15.6 to 17.7 mm);
+and there is no held-out length to check the scale against.
 
 ## How it works
 

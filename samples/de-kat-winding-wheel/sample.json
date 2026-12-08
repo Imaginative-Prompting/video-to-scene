@@ -1,8 +1,21 @@
 {
  "id": "de-kat-winding-wheel",
- "get": "the media file is published as an asset of this repository's first GitHub release; put it in media/",
+ "get": "the media files are published as assets of this repository's first GitHub release; put them in media/ (the two frames in media/heldout/)",
  "media": [
-  {"file": "media/de-kat-winding-wheel.mp4", "bytes": 12383036,
-   "sha256": "43b34309607ade0a3bfbc83a148a9b10e96d76204f204829338794d8ea04fc53"}
+  {
+   "file": "media/de-kat-winding-wheel.mp4",
+   "bytes": 12383036,
+   "sha256": "43b34309607ade0a3bfbc83a148a9b10e96d76204f204829338794d8ea04fc53"
+  },
+  {
+   "file": "media/heldout/frame-060.jpg",
+   "bytes": 1103003,
+   "sha256": "ba9238840ec60a90ae461e0db883500a6a9723c54ebb2e0465b43ea10802d340"
+  },
+  {
+   "file": "media/heldout/frame-117.jpg",
+   "bytes": 1329234,
+   "sha256": "63018bd04d950700b817e1ce2b18a51196fa5d1a3cd6d414cba2e8d3a36ee91b"
+  }
  ]
 }

@@ -21,6 +21,19 @@ nothing was taped on the day.
   `lens_reference` from `capture.json` to see it.)
 - **No check length:** nothing was taped on the day, so the scale stays UNPROVEN. A capture filmed by
   [the guide](../../docs/capture-guide.md) has one.
+- **Held out:** two frames of the original 4K clip that the pipeline never uses (`media/heldout/`): frame 60, between
+  two of the solve's keyframes, and frame 117, past the 116 frames it reads, blurred by the phone turning.
+
+## What the pipeline gets from it
+
+- **Stage 3:** 464k dense points from 39 views; the solve's points sit a median 1.0 cm from them.
+- **Stage 4:** the winding wheel as 51 named parts (rim, hub, boss, 16 spokes, 16 handles, 16 Y-braces), placed from
+  the dense points and sized by fitting their silhouettes to 16 of the solved frames. The rim's radius comes out at
+  130.0 cm, the scale anchor's own 2.60 m, found independently by the fit. The 35 parts stereo saw are each within
+  3 cm of it.
+- **Stage 9:** both held-out frames register into the solve (0.49 and 0.84 px). From frame 60's camera, the model's
+  silhouette sits a median 2.3 px (about 4 mm at 1.4 m) from the photo's edges, against 7.5 px when moved 8 px:
+  PASS. Frame 117 scores 4.7 px (about 6 mm): FAIL, partly its blur. The run ends FAIL and UNPROVEN, and says why.
 
 ## Run it
 
@@ -30,6 +43,7 @@ v2s sample verify samples/de-kat-winding-wheel
 v2s run samples/de-kat-winding-wheel
 ```
 
-Stage 2's report is `work/02-cameras/wheel/report.md`.
+Each stage's report is `work/<stage>/…/report.md`; stage 9's pictures are `work/09-qa/heldout-*.jpg`. Stage 3 needs
+OpenMVS (see the main README).
 
 The footage is © 2026 Imaginative Prompting, licensed CC BY 4.0 (the code is MIT).

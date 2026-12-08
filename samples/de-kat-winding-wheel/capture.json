@@ -14,6 +14,20 @@
     "sigma_mm": 0.08,
     "source": "the windmill project's solves of eight other clips from the same phone and lens: 15.58–15.80 mm"
    }
+  },
+  {
+   "id": "frame-060",
+   "file": "media/heldout/frame-060.jpg",
+   "kind": "photo",
+   "role": "heldout",
+   "notes": "frame 60 of the original 4K clip, never in the solve (it lies between keyframes 57 and 62 of the 1080p copy): stage 9 registers it and draws the model from its camera"
+  },
+  {
+   "id": "frame-117",
+   "file": "media/heldout/frame-117.jpg",
+   "kind": "photo",
+   "role": "heldout",
+   "notes": "frame 117 of the original 4K clip, past the 116 frames the pipeline uses; motion-blurred (the phone was turning), which lowers its score"
   }
  ],
  "lengths": [
