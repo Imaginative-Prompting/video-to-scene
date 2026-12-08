@@ -42,3 +42,19 @@ def test_extrude_an_l_shape():
     m = L.extrude(L_shape, [0, 0, 0], [0, 0, 1], 0.01)
     area = 0.3 * 0.1 + 0.1 * 0.3
     assert m.is_volume and abs(m.volume - area * 0.01) < 1e-9
+
+
+def test_fit_circle_3d_finds_a_tilted_rim_in_clutter():
+    from v2s.parts.measure import fit_circle_3d
+
+    rng = np.random.default_rng(0)
+    c, n, r = np.array([0.3, -0.2, 0.9]), np.array([0.2, 0.9, 0.3]), 0.311
+    n = n / np.linalg.norm(n)
+    u, v, _ = L.basis(n)
+    t = rng.uniform(0, 2 * np.pi, 3000)
+    rim = c + r * (np.outer(np.cos(t), u) + np.outer(np.sin(t), v)) + rng.normal(0, 0.003, (3000, 3))
+    clutter = rng.uniform(-0.5, 1.5, (3000, 3))
+    f = fit_circle_3d(np.vstack([rim, clutter]), tol=0.01)
+    assert abs(f["radius"] - r) < 0.002
+    assert np.linalg.norm(f["centre"] - c) < 0.003
+    assert abs(abs(f["normal"] @ n) - 1) < 1e-3
