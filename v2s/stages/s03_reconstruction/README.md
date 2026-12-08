@@ -27,7 +27,8 @@ and check them.
    level surface, the dense points near z = 0 must make a level plane (an independent check of up).
 
 On the sample: 550k points from 39 views in about 5 minutes on 8 CPU threads (Apple M5 Ultra), the solve's points a median 0.81 cm
-from the dense cloud (the windmill measured 0.89 cm on its drive floor).
+from the dense cloud (the windmill measured 0.89 cm on its drive floor). A 92 s walk through the mill (150 views): 3.3M
+points in 19 minutes at low priority beside other work, peak memory 2.6 GB, its solve's points a median 1.20 cm away.
 
 **Not yet:** a gaussian splat for look and depth checks (Brush, Apache-2.0), COLMAP patch-match as a second stereo
 (CUDA), per-view depth maps kept for stage 9.
