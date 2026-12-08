@@ -98,6 +98,8 @@ def validate_capture(cfg: dict) -> list[str]:
                                     and isinstance(ref.get("sigma_mm"), (int, float)) and ref["sigma_mm"] > 0
                                     and ref.get("source")):
             errs.append(f"{where}: lens_reference needs focal_36mm_eq, sigma_mm (both positive) and a source")
+    if cfg.get("build") is not None and not (isinstance(cfg["build"], str) and cfg["build"].endswith(".py")):
+        errs.append('build must name the project\'s model script, e.g. "model/build.py"')
     st = cfg.get("settings")
     if st is not None and not (isinstance(st, dict) and all(k.isdigit() and isinstance(v, dict) for k, v in st.items())):
         errs.append('settings must map stage numbers to settings, e.g. {"2": {"max_keyframes": 400}}')

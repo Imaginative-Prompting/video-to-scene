@@ -16,6 +16,7 @@ dependencies = [
   "scipy>=1.11",
   "opencv-python-headless>=4.9",
   "pillow>=10",
+  "trimesh>=4.4",
 ]
 
 [project.optional-dependencies]

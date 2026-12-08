@@ -433,7 +433,7 @@ def run(project: Project, out, settings, log) -> dict:
             gate.add(f"check {ln['id']}", "PASS" if abs(err) <= tol else "FAIL",
                      f"measured {m['model_value']:.3f} m, taped {true:.3f} m: {err * 100:+.1f} cm "
                      f"(allowed ±{tol * 100:.1f} cm, 2σ)")
-            m["check_error_m"] = float(err)
+            m.update(check_error_m=float(err), check_true_m=float(true), check_allowed_m=tol)
         if not checks:
             gate.unproven(f"check {clip}", "no held-out check length: nothing independent confirms the scale")
 
@@ -472,8 +472,11 @@ def run(project: Project, out, settings, log) -> dict:
             solve_to_world=dict(scale=scale, R=[report._r(r, 8) for r in R], origin_in_solve=report._r(c, 8),
                                 formula="world = scale · R · (x − origin_in_solve)"),
             circles=circles,
-            checks=[dict(id=ln["id"], error_m=measured[ln["id"]].get("check_error_m")) for ln in checks
-                    if ln["id"] in measured],
+            checks=[dict(id=ln["id"], kind=ln["kind"], true_m=measured[ln["id"]]["check_true_m"],
+                         measured_m=round(float(measured[ln["id"]]["model_value"]), 5),
+                         error_m=round(measured[ln["id"]]["check_error_m"], 5),
+                         allowed_m=round(measured[ln["id"]]["check_allowed_m"], 5), source=ln.get("source"))
+                    for ln in checks if ln["id"] in measured],
             verdict=gate.verdict)
         write_json(cdir / "world.json", world)
         report.draw_plan(rec, views, [measured[cc["id"]]["fit_world"] for cc in circles], cdir / "plan.png",

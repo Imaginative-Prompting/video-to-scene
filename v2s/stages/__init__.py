@@ -48,10 +48,11 @@ STAGES = [
           "decode every frame, named by presentation ordinal and exact PTS; sharpness; no metadata copied"),
     Stage(2, "cameras", "Cameras, scale and orientation", True,
           "camera solve (COLMAP 4), true metres from measured lengths, up from a level plane, held-out checks"),
-    Stage(3, "reconstruction", "Reconstruction (measure)", False,
-          "dense stereo, gaussian splat, fitted structure, the first dimensions.json"),
-    Stage(4, "parts", "Parts (build)", False,
-          "inventory, identification, records; parametric parts fitted to the measurements"),
+    Stage(3, "reconstruction", "Reconstruction (measure)", True,
+          "dense stereo (OpenMVS), checked against the solve and the floor; the first dimensions.json"),
+    Stage(4, "parts", "Parts (build)", True,
+          "the project's build script makes named, true-size parts from the measurements; each checked on the dense "
+          "cloud and drawn over the footage"),
     Stage(5, "materials-light", "Materials and lighting", False,
           "footage projected onto the model, tileable patches, baked light from real sources"),
     Stage(6, "mechanism", "Mechanism and rig", False,
@@ -80,9 +81,9 @@ def code_digest(stage: Stage) -> str:
     """The stage's own code and the shared modules it uses: editing either re-runs the stage."""
     root = Path(__file__).resolve().parent.parent
     files = sorted(stage.module_dir.glob("*.py")) + [root / f for f in ("geometry.py", "video.py", "project.py",
-                                                                        "gate.py")]
-    return sha256_json({f.name if f.parent == root else f"{stage.module_dir.name}/{f.name}": sha256_file(f)
-                        for f in files if f.is_file()})
+                                                                        "gate.py", "plyio.py", "render.py")]
+    files += sorted((root / "parts").glob("*.py"))
+    return sha256_json({str(f.relative_to(root)): sha256_file(f) for f in files if f.is_file()})
 
 
 def digest(project: Project, stage: Stage, settings: dict) -> str:
@@ -93,8 +94,13 @@ def digest(project: Project, stage: Stage, settings: dict) -> str:
         prev = project.stage_state(stage_by_number(stage.number - 1))
         upstream = prev and prev.get("digest")
     capture = {**project.config, "lengths": project.lengths()}
+    build = None
+    if stage.number >= 4 and project.config.get("build"):  # the project's model script and what sits beside it
+        folder = (project.root / project.config["build"]).parent
+        build = {str(f.relative_to(folder)): sha256_file(f) for f in sorted(folder.rglob("*"))
+                 if f.is_file() and "__pycache__" not in f.parts}
     return sha256_json(dict(v2s=__version__, capture=capture, settings=settings, code=code_digest(stage),
-                            upstream=upstream))
+                            upstream=upstream, build=build))
 
 
 def run(project: Project, first: int = 0, last: int = 9, force: bool = False, overrides: dict | None = None,

@@ -1,25 +1,43 @@
-# Stage 3 · reconstruction (measure) — planned
+# Stage 3 · reconstruction (measure)
 
-Not built yet: `v2s run` stops before it and says so. This is its contract.
+The reconstruction is a measuring instrument, not the model. It measures surfaces so stage 4 can build true-size parts
+and check them.
 
-The reconstruction is a measuring instrument, not the model. It measures surfaces, edges and axes so stage 4 can build
-true-size parts.
+**Reads:** `work/02-cameras` (cameras and world in metres), `work/01-frames`.
 
-**Reads:** `work/02-cameras` (cameras and world in metres), frames, masks.
-
-**Will write:**
+**Writes**, per clip:
 
 | File | What |
 |---|---|
-| `dense.ply` | dense points in metres (multi-view stereo), with per-view depth maps |
-| `splat.ply` | a gaussian splat, for look and depth checks only, never on moving parts |
-| `structure.json` | fitted planes, octagons, cylinders and axes, each with its inliers and residual |
-| `dimensions.json` | every measured number: value, unit, method, source frames, confidence (`measured`, `record`, `estimated`) |
+| `dense.ply` | dense points in metres, in stage 2's world (multi-view stereo) |
+| `dimensions.json` | every number measured so far: value, unit, method, source, confidence (`measured`, `record`) |
+| `structure.json` | the views used and, where stage 2 stood the world on a level surface, the dense floor |
+| `panels.png` | the cloud from above and from the side, with the camera path |
+| `views.jpg` | four frames, each beside the cloud drawn from its solved camera |
+| `report.md` | the gate and the drawings |
 
-**Tools:** COLMAP patch-match stereo (BSD-3, needs CUDA) or OpenMVS (AGPL-3.0, called as a separate program, never
-bundled); Brush (Apache-2.0, any GPU) or gsplat (Apache-2.0, CUDA); fitting in NumPy/SciPy; Open3D (MIT) for checks.
+**How:**
 
-**Gate:** stereo and splat agree on a surface before it counts; every dimension has a method and a source; a structure
-fit reports its residual in centimetres.
+1. **Views.** The registered keyframes, spread evenly, at most `max_views` (150).
+2. **Dense stereo.** OpenMVS (AGPL-3.0, run as a separate program, never bundled: build it from
+   github.com/cdcseacave/openMVS and point `$V2S_OPENMVS_BIN` or `openmvs_bin` at the folder with
+   `DensifyPointCloud`) on an undistorted COLMAP workspace trimmed to those views, at most 1920 px, 9 neighbour views
+   per depth map. The cloud comes back in stage 2's world, already in metres.
+3. **Checks.** The solve's own points seen in 3+ frames must sit on the dense cloud; and when stage 2 took up from a
+   level surface, the dense points near z = 0 must make a level plane (an independent check of up).
 
-**A person:** nothing routinely.
+On the sample: 550k points from 39 views in about 5 minutes on a laptop-class CPU, the solve's points a median 0.81 cm
+from the dense cloud (the windmill measured 0.89 cm on its drive floor).
+
+**Not yet:** a gaussian splat for look and depth checks (Brush, Apache-2.0), COLMAP patch-match as a second stereo
+(CUDA), per-view depth maps kept for stage 9.
+
+**Gate:**
+
+| Check | Passes when |
+|---|---|
+| dense size | at least `min_dense_per_sparse` (10) dense points per solved point |
+| sparse to dense | the median distance from the solve's points to the dense cloud ≤ `max_sparse_to_dense_cm` (1.5 cm) |
+| floor | the dense floor is level in stage 2's up within `max_floor_tilt_deg` (1°); INFO when up came from the horizon |
+
+**A person:** nothing routinely; `views.jpg` shows at a glance whether the cloud sits on the footage.

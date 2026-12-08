@@ -31,3 +31,7 @@ gates first.**
 11. **A gate that says "ok" on an empty folder is worse than none.** Gates count what they expected. UNPROVEN is not a
     pass. Known failures are a list that may only shrink.
 12. **Light only from sources the footage shows,** baked for the phone.
+
+13. **Check a count by projecting it back from a solved camera.** The windmill's record said 24 spokes, counted on one
+    photo; drawn from the solved camera, 16 radial lines sat on the spokes and 24 fell in the gaps (the Y-braces' rim
+    joints had been counted as spokes). v2s's dry run on the sample found it.

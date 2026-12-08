@@ -13,7 +13,8 @@ def project(tmp_path):
 def test_an_unbuilt_stage_stops_the_run_and_writes_nothing(tmp_path):
     p = project(tmp_path)
     lines = []
-    assert stages.run(p, first=3, last=3, log=lines.append) == 3
+    first_unbuilt = next(st.number for st in stages.STAGES if not st.built)
+    assert stages.run(p, first=first_unbuilt, last=first_unbuilt, log=lines.append) == 3
     assert any("not built yet" in ln for ln in lines)
     assert not (tmp_path / "work").exists()
 

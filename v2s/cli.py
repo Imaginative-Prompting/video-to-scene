@@ -27,7 +27,7 @@ def cmd_run(args) -> int:
     project = Project(args.project)
     overrides = {}
     if args.threads:
-        overrides = {n: {"threads": args.threads} for n in (1, 2)}
+        overrides = {n: {"threads": args.threads} for n in (1, 2, 3)}
     return st.run(project, first=args.first, last=args.last, force=args.force, overrides=overrides)
 
 
