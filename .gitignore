@@ -1,0 +1,25 @@
+# Media and stage outputs never go in git. Samples are fetched and checked by their sha256.
+*.mov
+*.MOV
+*.mp4
+*.MP4
+*.m4v
+*.heic
+*.HEIC
+samples/*/media/
+work/
+runs/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# Local
+.DS_Store
+.env

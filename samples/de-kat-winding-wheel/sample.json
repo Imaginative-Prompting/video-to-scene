@@ -1,0 +1,8 @@
+{
+ "id": "de-kat-winding-wheel",
+ "get": "the media file is published as an asset of this repository's first GitHub release; put it in media/",
+ "media": [
+  {"file": "media/de-kat-winding-wheel.mp4", "bytes": 12383036,
+   "sha256": "43b34309607ade0a3bfbc83a148a9b10e96d76204f204829338794d8ea04fc53"}
+ ]
+}

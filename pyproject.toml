@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "video-to-scene"
+version = "0.1.0"
+description = "Phone video of a real place or machine in; a true-size, working 3D scene out. Built on the method that made the De Kat windmill."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = [
+  "pycolmap==4.2.1",
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "opencv-python-headless>=4.9",
+  "pillow>=10",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+v2s = "v2s.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["v2s*"]
+
+[tool.setuptools.package-data]
+"v2s.stages" = ["*/README.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

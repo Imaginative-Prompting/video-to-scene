@@ -1,0 +1,78 @@
+{
+ "version": 1,
+ "id": "de-kat-winding-wheel",
+ "title": "De Kat's winding wheel, on the windmill's stage (Zaanse Schans, 30 Nov 2026)",
+ "media": [
+  {
+   "id": "wheel",
+   "file": "media/de-kat-winding-wheel.mp4",
+   "kind": "clip",
+   "sha256": "43b34309607ade0a3bfbc83a148a9b10e96d76204f204829338794d8ea04fc53",
+   "notes": "iPhone, 0.5× lens, 4K30 trimmed to its first 116 frames and scaled to 1080p; metadata and audio removed",
+   "lens_reference": {
+    "focal_36mm_eq": 15.66,
+    "sigma_mm": 0.08,
+    "source": "the windmill project's solves of eight other clips from the same phone and lens: 15.58–15.80 mm"
+   }
+  }
+ ],
+ "lengths": [
+  {
+   "id": "winding-wheel-rim",
+   "role": "scale",
+   "kind": "circle",
+   "clip": "wheel",
+   "diameter_m": 2.6,
+   "sigma_m": 0.08,
+   "from_records": true,
+   "source": "the windmill project's dimension winding_wheel.diameter: the red outer rim measured on a camera-matched 4K photo (2.64 m, rounded to 2.60 m, ±0.08 m)",
+   "picks": "anchors/rim-picks.json"
+  }
+ ],
+ "up": {
+  "method": "horizon",
+  "clip": "wheel",
+  "what": "the far ground line (bases of buildings 1–2 km away)",
+  "lines": [
+   {
+    "frame": 0,
+    "points": [
+     [
+      200,
+      623
+     ],
+     [
+      500,
+      615
+     ]
+    ]
+   },
+   {
+    "frame": 8,
+    "points": [
+     [
+      200,
+      652
+     ],
+     [
+      500,
+      644
+     ]
+    ]
+   },
+   {
+    "frame": 107,
+    "points": [
+     [
+      100,
+      709
+     ],
+     [
+      500,
+      692
+     ]
+    ]
+   }
+  ]
+ }
+}
