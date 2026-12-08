@@ -50,6 +50,7 @@ class Model:
         self.parts: list[Part] = []
         self.joints: dict[str, Joint] = {}
         self.dimensions: dict[str, dict] = {}
+        self.notes: list[str] = []   # how the build went, for the report (e.g. a silhouette fit's before and after)
 
     def revolute(self, jid: str, point, axis, note: str = "") -> Joint:
         a = np.asarray(axis, float)
@@ -109,8 +110,8 @@ class Model:
                                  point_world=[round(float(x), 6) for x in j.point],
                                  axis_world=[round(float(x), 6) for x in j.axis], **self._reach(j))
                             for j in self.joints.values()])
-        (out / "parts.json").write_text(json.dumps(dict(title=self.title, parts=parts, dimensions=self.dimensions),
-                                                   indent=1, ensure_ascii=False) + "\n")
+        record = dict(title=self.title, parts=parts, dimensions=self.dimensions, notes=self.notes)
+        (out / "parts.json").write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n")
         (out / "mechanism.json").write_text(json.dumps(mech, indent=1, ensure_ascii=False) + "\n")
         return dict(glb=glb, parts=parts, mechanism=mech)
 

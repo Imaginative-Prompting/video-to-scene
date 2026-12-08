@@ -20,10 +20,11 @@
 - **Held-out photos.** Each is registered into the walk's solve with its own lens (the media entry's `focal_35mm`,
   which `tools/intake.py` records before stripping removes the EXIF; else the photo's EXIF; else the walk's; then
   refined): SIFT matched to the solve's 3D points, a RANSAC pose.
-  The model is drawn from that camera and its outline (where one part meets another or the background) is compared with
-  the photo's edges (Canny): the median distance from each outline pixel to the nearest edge, and the share within 3 px.
-  A control moves the same outline 8 px: a cluttered photo has edges everywhere, so a score only means something when it
-  beats its control (by at least 1 px).
+  The model is drawn from that camera and its silhouette (where it meets the background) is compared with the photo's
+  edges (`v2s/edges.py`: Canny on colour, not grey): for each silhouette point, the distance to the nearest edge running
+  the same way (within 22.5°), so texture can't pass for a contour. Reported as the median in pixels, in millimetres at
+  the silhouette's distance, and the share within 3 px. A control moves the same silhouette 8 px: a score only means
+  something when it beats its control (by at least 1 px). A motion-blurred photo scores worse than the model is.
 
 **Writes:** `qa.json` (every number), `report.md`, and `heldout-<id>.jpg` (the photo beside the model drawn from its
 camera: its outline in white, the photo's edges in sky blue).

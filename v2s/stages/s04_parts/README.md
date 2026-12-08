@@ -12,6 +12,14 @@ pattern, colour masks, robust spreads) and `ctx` (stage 2's world, stage 3's den
 triangulated or fitted as circles in metres). Each part records how it was made. The sample's
 [`model/build.py`](../../../samples/de-kat-winding-wheel/model/build.py) is the worked example.
 
+**Place from the points, size from the frames.** Dense points say where a part is well and how big it is badly: stereo
+noise widens every spread and points bunch on the faces the camera saw (on the sample, the spokes read 7.5 cm wide as
+a percentile spread and 2.5 cm as a width at half maximum). So a build measures positions and a starting size in the
+dense cloud, then calls `ctx.silhouette_fit(make, start, ranges)` (`v2s/parts/fit.py`): the model is drawn from 16
+solved cameras and each size is moved, one at a time, to where its silhouette sits closest to photo edges running the
+same way (`v2s/edges.py`, the measure stage 9 judges with). On the sample: spokes 5.2 cm, hub radius 32 cm, rim radius
+130.0 cm (the scale anchor's own 2.60 m, found independently). The held-out photos never enter the fit.
+
 **Writes**, for the clip it's built on:
 
 | File | What |

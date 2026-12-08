@@ -25,6 +25,7 @@ from v2s import geometry as geo
 from v2s.gate import Gate
 from v2s.project import Project, read_json, write_json, write_text
 from v2s.register import PointIndex, register
+from v2s.edges import EdgeField, silhouette
 from v2s.render import part_ids
 
 SETTINGS = dict(
@@ -85,46 +86,18 @@ def focal_35mm(path: Path) -> float | None:
         return None
 
 
-def _orientation_bins(gx: np.ndarray, gy: np.ndarray, bins: int) -> np.ndarray:
-    """Edge direction (mod 180°) of each pixel, in `bins` bins."""
-    ang = np.mod(np.arctan2(gy, gx), np.pi)
-    return np.minimum((ang / np.pi * bins).astype(np.int32), bins - 1)
-
-
-def outline_score(ids: np.ndarray, photo: np.ndarray, within: float, shift: int, bins: int = 8) -> dict:
-    """How close the model's silhouette sits to edges in the photo that run the same way (oriented chamfer): for each
-    silhouette pixel, the distance to the nearest photo edge (Canny) whose direction is within one bin (22.5°) of the
-    silhouette's own. Texture (thatch, grass, wood grain) has edges in every direction; a true contour has the right
-    one nearby. The same silhouette moved by `shift` px is the control. Internal part boundaries are left out: without
-    materials, the photo has no reason to show an edge there."""
-    g = cv2.GaussianBlur(cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY), (0, 0), 1.5)
-    med = float(np.median(g))
-    edges = cv2.Canny(g, max(10, 0.5 * med), max(30, med)) > 0
-    gx, gy = cv2.Sobel(g.astype(np.float32), cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(g.astype(np.float32), cv2.CV_32F, 0, 1,
-                                                                                  ksize=3)
-    eb = _orientation_bins(gx, gy, bins)
-    dist = []
-    for b in range(bins):
-        near_b = edges & ((eb == b) | (eb == (b + 1) % bins) | (eb == (b - 1) % bins))
-        dist.append(cv2.distanceTransform((~near_b).astype(np.uint8), cv2.DIST_L2, 5))
-    dist = np.stack(dist)                                  # bins × h × w
-    mask = (ids >= 0).astype(np.uint8)
-    sil = (cv2.morphologyEx(mask, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0) & (mask > 0)
-    sil[:3, :] = sil[-3:, :] = False
-    sil[:, :3] = sil[:, -3:] = False
-    ys, xs = np.nonzero(sil)
+def outline_score(ids: np.ndarray, photo: np.ndarray, within: float, shift: int) -> dict:
+    """How close the model's silhouette sits to photo edges running its way (v2s.edges: oriented chamfer), in pixels;
+    and the same for the silhouette moved by `shift` px, a control."""
+    field = EdgeField(photo)
+    ys, xs, ob, sil = silhouette(ids)
     if len(xs) < 50:
-        return dict(ok=False, outline_px=int(len(xs)), edges=edges)
-    mf = cv2.GaussianBlur(mask.astype(np.float32), (0, 0), 1.0)
-    mb = _orientation_bins(cv2.Sobel(mf, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(mf, cv2.CV_32F, 0, 1, ksize=3), bins)
-    ob = mb[ys, xs]
-    h, w = ids.shape
-    d = dist[ob, ys, xs]
-    dc = dist[ob, np.clip(ys + shift, 0, h - 1), np.clip(xs + shift, 0, w - 1)]
+        return dict(ok=False, outline_px=int(len(xs)), edges=field.edges, silhouette=sil)
+    d, dc = field.chamfer(ys, xs, ob), field.chamfer(ys, xs, ob, shift)
     return dict(ok=True, outline_px=int(len(xs)), median_px=round(float(np.median(d)), 2),
                 p90_px=round(float(np.percentile(d, 90)), 2), within=round(float((d <= within).mean()), 3),
                 control_median_px=round(float(np.median(dc)), 2), control_within=round(float((dc <= within).mean()), 3),
-                edges=edges, silhouette=sil)
+                edges=field.edges, silhouette=sil)
 
 
 def drawing(photo: np.ndarray, ids: np.ndarray, sil: np.ndarray | None) -> np.ndarray:
@@ -240,10 +213,14 @@ def run(project: Project, out, settings, log) -> dict:
             f_px = float(r.camera.params[0])
             rec_h.update(focal_px=round(f_px, 1), focal_35mm=round(f_px * 43.27 / float(np.hypot(w, h)), 2),
                          center_m=[round(float(x), 4) for x in r.center])
-            ids, _ = part_ids(view, meshes, (w, h))
+            ids, zbuf = part_ids(view, meshes, (w, h))
             sc = outline_score(ids, photo, settings["edge_within_px"], settings["control_shift_px"])
             sc.pop("edges", None)
             sil = sc.pop("silhouette", None)
+            if sc["ok"]:   # the same offsets in millimetres, at the silhouette's median distance from the camera
+                depth = float(np.median(zbuf[sil]))
+                sc.update(depth_m=round(depth, 3), median_mm=round(sc["median_px"] * depth / f_px * 1000, 1),
+                          control_median_mm=round(sc["control_median_px"] * depth / f_px * 1000, 1))
             rec_h["outline"] = sc
             qa["heldout"].append(rec_h)
             a, b = photo.copy(), drawing(photo, ids, sil)
@@ -255,8 +232,8 @@ def run(project: Project, out, settings, log) -> dict:
                 gate.unproven(name, "the model is barely in this photo's view")
                 continue
             text = (f"registered ({r.inliers} inliers, {r.error_px:.2f} px, lens {rec_h['focal_35mm']} mm-equiv"
-                    + (f", EXIF {f35:g}" if f35 else "") + f"); the model's silhouette sits a median {sc['median_px']} px "
-                    f"from photo edges running its way, {100 * sc['within']:.0f}% within {settings['edge_within_px']:g} px "
+                    + (f", EXIF {f35:g}" if f35 else "") + f"); the model's silhouette sits a median {sc['median_px']} px (~{sc['median_mm']:g} mm at "
+                    f"{sc['depth_m']:.1f} m) from photo edges running its way, {100 * sc['within']:.0f}% within {settings['edge_within_px']:g} px "
                     f"(moved {settings['control_shift_px']} px: {sc['control_median_px']} px, "
                     f"{100 * sc['control_within']:.0f}%)")
             good = (sc["median_px"] <= settings["max_outline_median_px"]
@@ -283,9 +260,9 @@ def _report(qa, gate, outputs) -> str:
     for h in qa["heldout"]:
         if h.get("outline"):
             o = h["outline"]
-            lines.append(f"- Held-out photo {h['id']}: the model's outline a median {o['median_px']} px from the "
-                         f"photo's edges ({100 * o['within']:.0f}% within 3 px; moved 8 px as a control: "
-                         f"{o['control_median_px']} px).")
+            lines.append(f"- Held-out photo {h['id']}: the model's silhouette a median {o['median_px']} px "
+                         f"(~{o.get('median_mm', float('nan')):g} mm) from photo edges running its way "
+                         f"({100 * o['within']:.0f}% within 3 px; moved 8 px as a control: {o['control_median_px']} px).")
         else:
             lines.append(f"- Held-out photo {h['id']}: not registered ({h['why']}).")
     lines.append("")

@@ -40,3 +40,9 @@ gates first.**
     40 GB in under a second, 119 GB by the time the GPU queue stopped it. Stage 3 now leaves out points nearer a view
     than 2% of its median depth (50 of 5,469 on the sample) and says how many. Run heavy tools under a memory ceiling;
     when one blows up, measure it (footprint every 0.2 s) before blaming the ceiling.
+15. **Place from the points, size from the frames, judge on photos the fit never saw.** Sized from dense-point spreads,
+    the sample's wheel looked right from the solved cameras it was checked on (green on green) and wrong from a frame
+    between them: every section too big. A half-maximum width went the other way (too small). Fitting sizes to the
+    solved frames' silhouettes took a held-out frame from 11.0 px to 2.3 px (~4 mm). Two traps on the way: grey edges
+    miss a green part on a green-grey ground, and measuring from the inside boundary pixels made every size a pixel a
+    side too big.

@@ -89,6 +89,18 @@ class BuildContext:
     def picks(self, rel: str) -> dict:
         return read_json(self.project.root / rel)
 
+    def silhouette_fit(self, make, start: dict, ranges: dict, frames: int = 16, **kw):
+        """Fit sizes to the silhouettes in `frames` solved frames spread over the clip (v2s.parts.fit): `make(params)`
+        returns the meshes to draw, `start` the sizes measured in the dense points, `ranges` {key: (lo, hi)}."""
+        from v2s.parts.fit import SilhouetteFit
+
+        if getattr(self, "_sil", None) is None or len(self._sil.items) != frames:
+            names = sorted(self.views)
+            pick = [names[i] for i in np.unique(np.linspace(0, len(names) - 1, frames).round().astype(int))]
+            fdir = self.project.work / "01-frames" / "frames" / self.clip
+            self._sil = SilhouetteFit([(self.views[n], cv2.imread(str(fdir / n))) for n in pick])
+        return self._sil.fit(make, start, ranges, **kw)
+
     def near(self, center, radius: float) -> tuple[np.ndarray, np.ndarray]:
         """Dense points (and colours) within radius of a point."""
         X, rgb = self.dense
@@ -169,6 +181,8 @@ def run(project: Project, out, settings, log) -> dict:
         gate.failed("build script", "build(ctx) returned no parts")
         return dict(gate=gate, outputs=outputs, summary=summary)
     log(f"   {clip}: {len(model.parts)} parts, {len(model.joints)} joints from {build_rel}")
+    for note in model.notes:
+        gate.info("build", note)
     for p in model.parts:
         if not p.mesh.is_volume:
             gate.info(f"part {p.id} mesh", "not a closed volume (fine to draw, not for clash checks)")
