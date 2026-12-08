@@ -6,7 +6,8 @@ The machine as named, true-size parts, each checked against what stereo measured
 (`capture.json` → `"build": "model/build.py"`).
 
 **The build script** is where the modelling happens, written for this machine by an agent or a person: it defines
-`build(ctx) -> Model` using the part library (`v2s/parts/library.py`: tubes, bars, rings, discs, tori, boxes, spokes),
+`build(ctx) -> Model` using the part library (`v2s/parts/library.py`: tubes, bars, rings, discs, tori, boxes, spokes,
+lofts, fan blades with pitch and twist, turned solids, gears and other star-shaped plates, extruded outlines),
 the measuring helpers (`v2s/parts/measure.py`: cylindrical coordinates round a fitted axis, the phase of a repeating
 pattern, colour masks, robust spreads) and `ctx` (stage 2's world, stage 3's dense cloud and dimensions, picks
 triangulated or fitted as circles in metres). Each part records how it was made. The sample's
