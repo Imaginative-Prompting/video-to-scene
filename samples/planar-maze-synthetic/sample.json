@@ -35,35 +35,35 @@
   "media": [
     {
       "file": "maps/maze_left_labels.png",
-      "bytes": 2678,
-      "sha256": "98c335f59b155654794bdbaf2aa32c55e277fc41c2dd08f604e38670d6aeb19c"
+      "bytes": 2642,
+      "sha256": "039d471d3aea3aa0b740ad9a211f9db73a672aa3eeda7a674574ac794088c27f"
     },
     {
       "file": "maps/maze_right_labels.png",
-      "bytes": 3013,
-      "sha256": "ed95ba6a8cc85f3b3a5f19955359530d664eeaf15edc8e646bfa42d2864d7337"
+      "bytes": 2930,
+      "sha256": "737563eb98ab5db2530d1ea2a10f8383b249e81dd804e3be033551bb0c63aa8a"
     }
   ],
   "files": [
     {
       "file": "maps/maze_left_grid.json",
       "bytes": 3729,
-      "sha256": "960276944871acf5a92240517912b45ca2f1125f8b38687749e50b65dfe8e97c"
+      "sha256": "9679add7e1af6e9f33dc90262238431a9c2e73db80fb568f937ed6c1cde0246d"
     },
     {
       "file": "maps/maze_right_grid.json",
       "bytes": 3725,
-      "sha256": "b48239ca75ef469e02c9847678d09e1b36d6ba2cf14ab54465ae10dcffc916e4"
+      "sha256": "f045bb3c4dda7c51a96154bd24c84b1f65b6fe4a6dc44df552035216b557fb0f"
     },
     {
       "file": "maps/maze_left_labels.png",
-      "bytes": 2678,
-      "sha256": "98c335f59b155654794bdbaf2aa32c55e277fc41c2dd08f604e38670d6aeb19c"
+      "bytes": 2642,
+      "sha256": "039d471d3aea3aa0b740ad9a211f9db73a672aa3eeda7a674574ac794088c27f"
     },
     {
       "file": "maps/maze_right_labels.png",
-      "bytes": 3013,
-      "sha256": "ed95ba6a8cc85f3b3a5f19955359530d664eeaf15edc8e646bfa42d2864d7337"
+      "bytes": 2930,
+      "sha256": "737563eb98ab5db2530d1ea2a10f8383b249e81dd804e3be033551bb0c63aa8a"
     },
     {
       "file": "model/scene.glb",

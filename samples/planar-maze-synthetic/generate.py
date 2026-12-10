@@ -183,34 +183,59 @@ def slider_outer_polygon_mm(origin_x_mm: float) -> np.ndarray:
     )
 
 
+def _points_in_polygon_mask(xx: np.ndarray, yy: np.ndarray, poly_mm: np.ndarray) -> np.ndarray:
+    """Exact vectorised ray-casting point-in-polygon mask evaluated at pixel centres (xx, yy)."""
+    inside = np.zeros(xx.shape, dtype=bool)
+    x1 = poly_mm[:, 0]
+    y1 = poly_mm[:, 1]
+    x2 = np.roll(x1, -1)
+    y2 = np.roll(y1, -1)
+    for i in range(len(poly_mm)):
+        yi, yj = float(y1[i]), float(y2[i])
+        xi, xj = float(x1[i]), float(x2[i])
+        if yi == yj:
+            continue
+        cond = (yi > yy) != (yj > yy)
+        if not np.any(cond):
+            continue
+        x_int = xi + (yy[cond] - yi) * (xj - xi) / (yj - yi)
+        inside[cond] ^= xx[cond] < x_int
+    return inside
+
+
 def rasterize_maze_labels(
     regions_m: list[tuple[np.ndarray, list[np.ndarray]]],
     *,
     px_mm: float = RASTER_PX_MM,
 ) -> tuple[np.ndarray, dict]:
-    """Render a 0.2 mm/px binary label raster (0 = solid wall, 1 = open channel) from ply regions."""
+    """Render a 0.2 mm/px binary label raster (0 = solid wall, 1 = open channel) by exact
+    pixel-centre sampling (a pixel is channel iff its centre falls outside every solid wood
+    region / inside a channel hole), avoiding cv2.fillPoly's +1 px boundary inflation.
+
+    Bounds are half-pixel-aligned (`(k + 0.5) * px_mm`) so pixel boundaries coincide with
+    exact `.5 mm` channel edges while pixel centres fall strictly inside channels/walls on
+    `.0, .2, .4, .6, .8 mm` (zero boundary ambiguity, zero centreline shift).
+    """
     all_pts = np.vstack([r[0] for r in regions_m]) / MM
     pad = 4.0
-    x_min = math.floor((float(all_pts[:, 0].min()) - pad) / px_mm) * px_mm
-    x_max = math.ceil((float(all_pts[:, 0].max()) + pad) / px_mm) * px_mm
-    y_min = math.floor((float(all_pts[:, 1].min()) - pad) / px_mm) * px_mm
-    y_max = math.ceil((float(all_pts[:, 1].max()) + pad) / px_mm) * px_mm
+    x_min = (math.floor((float(all_pts[:, 0].min()) - pad) / px_mm - 0.5) + 0.5) * px_mm
+    x_max = (math.ceil((float(all_pts[:, 0].max()) + pad) / px_mm - 0.5) + 0.5) * px_mm
+    y_min = (math.floor((float(all_pts[:, 1].min()) - pad) / px_mm - 0.5) + 0.5) * px_mm
+    y_max = (math.ceil((float(all_pts[:, 1].max()) + pad) / px_mm - 0.5) + 0.5) * px_mm
     w = int(round((x_max - x_min) / px_mm))
     h = int(round((y_max - y_min) / px_mm))
 
-    def to_px(poly_m: np.ndarray) -> np.ndarray:
-        pm = poly_m / MM
-        u = np.rint((pm[:, 0] - x_min) / px_mm - 0.5).astype(np.int32)
-        v = np.rint((y_max - pm[:, 1]) / px_mm - 0.5).astype(np.int32)
-        return np.column_stack([u, v]).reshape(-1, 1, 2)
+    xs = x_min + (np.arange(w, dtype=np.float64) + 0.5) * px_mm
+    ys = y_max - (np.arange(h, dtype=np.float64) + 0.5) * px_mm
+    xx, yy = np.meshgrid(xs, ys)
 
-    wood = np.zeros((h, w), dtype=np.uint8)
+    wood = np.zeros((h, w), dtype=bool)
     for outer_m, holes_m in regions_m:
-        cv2.fillPoly(wood, [to_px(outer_m)], 1)
+        wood |= _points_in_polygon_mask(xx, yy, outer_m / MM)
         for hm in holes_m:
-            cv2.fillPoly(wood, [to_px(hm)], 0)
+            wood &= ~_points_in_polygon_mask(xx, yy, hm / MM)
 
-    labels = (wood == 0).astype(np.uint8)  # 0 = wall, 1 = channel
+    labels = (~wood).astype(np.uint8)  # 0 = wall, 1 = channel
     meta = {
         "width_px": w,
         "height_px": h,
