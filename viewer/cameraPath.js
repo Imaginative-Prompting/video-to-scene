@@ -6,7 +6,7 @@
 
 /**
  * @typedef {{ t: number, pos: [number,number,number], target: [number,number,number], fov?: number }} CameraKeyframe
- * @typedef {{ duration?: number, interpolation?: "linear" | "smoothstep" | "catmullrom", keyframes: CameraKeyframe[] }} CameraPathSpec
+ * @typedef {{ duration?: number, interpolation?: "linear" | "smoothstep" | "catmullrom", loop?: boolean, keyframes: CameraKeyframe[] }} CameraPathSpec
  */
 
 /** @param {number} x @param {number} lo @param {number} hi */
@@ -15,22 +15,81 @@ function clamp(x, lo, hi) {
 }
 
 /**
- * Catmull-Rom spline evaluation for scalar values p0, p1, p2, p3 at u in [0, 1].
- * @param {number} p0
+ * Check whether first and last keyframes represent a closed loop pose.
+ * @param {CameraKeyframe} a
+ * @param {CameraKeyframe} b
+ */
+function keyframesMatchPose(a, b) {
+  const eps = 1e-7;
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(a.pos[i] - b.pos[i]) > eps) return false;
+    if (Math.abs(a.target[i] - b.target[i]) > eps) return false;
+  }
+  return Math.abs((a.fov ?? 35) - (b.fov ?? 35)) <= eps;
+}
+
+/**
+ * Time-aware (non-uniform) C1 Catmull-Rom / cubic Hermite tangent dp/dt at knot `idx`.
+ * Uses inverse-interval-weighted secants `(dt1*s0 + dt0*s1)/(dt0 + dt1)` so:
+ *   - physical time derivative `dp/dt` is strictly C1-continuous across uneven knot spacing;
+ *   - uniform spacing reduces identically to classic Catmull-Rom `(p[i+1]-p[i-1])/(2*dt)`;
+ *   - when `isLoop` is true, boundary knots 0 and n-1 share the exact periodic tangent across the seam.
+ *
+ * @param {CameraKeyframe[]} kfs
+ * @param {number} idx
+ * @param {(k: CameraKeyframe) => number} getVal
+ * @param {boolean} isLoop
+ * @returns {number}
+ */
+function nonUniformTangent(kfs, idx, getVal, isLoop) {
+  const n = kfs.length;
+  if (n < 2) return 0;
+
+  if (idx === 0 || idx === n - 1) {
+    if (isLoop && n >= 3) {
+      const dtPrev = kfs[n - 1].t - kfs[n - 2].t;
+      const dtNext = kfs[1].t - kfs[0].t;
+      if (dtPrev > 1e-12 && dtNext > 1e-12) {
+        const sPrev = (getVal(kfs[n - 1]) - getVal(kfs[n - 2])) / dtPrev;
+        const sNext = (getVal(kfs[1]) - getVal(kfs[0])) / dtNext;
+        return (dtNext * sPrev + dtPrev * sNext) / (dtPrev + dtNext);
+      }
+    }
+    if (idx === 0) {
+      const dt = kfs[1].t - kfs[0].t;
+      return dt > 1e-12 ? (getVal(kfs[1]) - getVal(kfs[0])) / dt : 0;
+    }
+    const dt = kfs[n - 1].t - kfs[n - 2].t;
+    return dt > 1e-12 ? (getVal(kfs[n - 1]) - getVal(kfs[n - 2])) / dt : 0;
+  }
+
+  const dt0 = kfs[idx].t - kfs[idx - 1].t;
+  const dt1 = kfs[idx + 1].t - kfs[idx].t;
+  if (dt0 <= 1e-12 && dt1 <= 1e-12) return 0;
+  if (dt0 <= 1e-12) return (getVal(kfs[idx + 1]) - getVal(kfs[idx])) / dt1;
+  if (dt1 <= 1e-12) return (getVal(kfs[idx]) - getVal(kfs[idx - 1])) / dt0;
+  const s0 = (getVal(kfs[idx]) - getVal(kfs[idx - 1])) / dt0;
+  const s1 = (getVal(kfs[idx + 1]) - getVal(kfs[idx])) / dt1;
+  return (dt1 * s0 + dt0 * s1) / (dt0 + dt1);
+}
+
+/**
+ * Evaluate cubic Hermite segment on [t1, t2] with physical time derivatives m1, m2 (units/s).
  * @param {number} p1
+ * @param {number} m1
  * @param {number} p2
- * @param {number} p3
+ * @param {number} m2
+ * @param {number} span
  * @param {number} u
  */
-function catmullRom1(p0, p1, p2, p3, u) {
+function hermite1(p1, m1, p2, m2, span, u) {
   const u2 = u * u;
   const u3 = u2 * u;
-  return 0.5 * (
-    2 * p1 +
-    (-p0 + p2) * u +
-    (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 +
-    (-p0 + 3 * p1 - 3 * p2 + p3) * u3
-  );
+  const h00 = 2 * u3 - 3 * u2 + 1;
+  const h10 = (u3 - 2 * u2 + u) * span;
+  const h01 = -2 * u3 + 3 * u2;
+  const h11 = (u3 - u2) * span;
+  return h00 * p1 + h10 * m1 + h01 * p2 + h11 * m2;
 }
 
 /**
@@ -68,21 +127,26 @@ export function evaluateCameraPath(path, t) {
   const mode = path.interpolation ?? "catmullrom";
 
   if (mode === "catmullrom" && kfs.length >= 3) {
-    const k0 = kfs[Math.max(0, lo - 1)];
-    const k3 = kfs[Math.min(kfs.length - 1, hi + 1)];
+    const isLoop = path.loop === true || (path.loop !== false && keyframesMatchPose(kfs[0], last));
+    /** @type {(getter: (k: CameraKeyframe) => number) => number} */
+    const evalChannel = (getter) => {
+      const m1 = nonUniformTangent(kfs, lo, getter, isLoop);
+      const m2 = nonUniformTangent(kfs, hi, getter, isLoop);
+      return hermite1(getter(k1), m1, getter(k2), m2, span, u);
+    };
     /** @type {[number,number,number]} */
     const pos = [
-      catmullRom1(k0.pos[0], k1.pos[0], k2.pos[0], k3.pos[0], u),
-      catmullRom1(k0.pos[1], k1.pos[1], k2.pos[1], k3.pos[1], u),
-      catmullRom1(k0.pos[2], k1.pos[2], k2.pos[2], k3.pos[2], u),
+      evalChannel((k) => k.pos[0]),
+      evalChannel((k) => k.pos[1]),
+      evalChannel((k) => k.pos[2]),
     ];
     /** @type {[number,number,number]} */
     const target = [
-      catmullRom1(k0.target[0], k1.target[0], k2.target[0], k3.target[0], u),
-      catmullRom1(k0.target[1], k1.target[1], k2.target[1], k3.target[1], u),
-      catmullRom1(k0.target[2], k1.target[2], k2.target[2], k3.target[2], u),
+      evalChannel((k) => k.target[0]),
+      evalChannel((k) => k.target[1]),
+      evalChannel((k) => k.target[2]),
     ];
-    const fov = catmullRom1(k0.fov ?? 35, k1.fov ?? 35, k2.fov ?? 35, k3.fov ?? 35, u);
+    const fov = evalChannel((k) => k.fov ?? 35);
     return { pos, target, fov: clamp(fov, 15, 75) };
   }
 
