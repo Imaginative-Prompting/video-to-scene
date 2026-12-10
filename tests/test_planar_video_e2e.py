@@ -215,22 +215,59 @@ def _render_synthetic_frame(
     return np.clip(img, 0, 255).astype(np.uint8)
 
 
-def _maze_rgba_texture(labels_bin: np.ndarray, meta: dict) -> tuple[np.ndarray, np.ndarray]:
-    """Convert generated binary label raster (0=wall, 1=channel) into an RGBA birch-wood texture + T_mm_from_px."""
-    h, w = labels_bin.shape
-    px_mm = float(meta["pixel_size_mm"])
-    x_min, y_min = float(meta["origin_mm"][0]), float(meta["origin_mm"][1])
-    y_max = y_min + h * px_mm
+def _maze_rgba_texture(grid_dict: dict, px_mm: float = 0.05) -> tuple[np.ndarray, np.ndarray]:
+    """Render exact analytical birch-wood RGBA slider texture from grid_dict (matching scene.glb).
+
+    Uses straight-alpha compositing (wood colour populated across the full texture, mask in alpha only)
+    so bilinear perspective warping never double-premultiplies `a^2 * WOOD` or shifts Sobel edge peaks.
+    """
+    g = grid_dict["geometry"]
+    ox, oy = float(g["origin_x_mm"]), float(g["origin_y_mm"])
+    p = float(g["pitch_x_mm"])
+    hw = 0.5 * float(g["channel_width_x_mm"])
+    rm = grid_dict["raster"]
+    x_min = float(rm["origin_mm"][0])
+    y_min = float(rm["origin_mm"][1])
+    x_max = x_min + int(rm["width_px"]) * float(rm["pixel_size_mm"])
+    y_max = y_min + int(rm["height_px"]) * float(rm["pixel_size_mm"])
+    w = int(round((x_max - x_min) / px_mm))
+    h = int(round((y_max - y_min) / px_mm))
+    xs = x_min + (np.arange(w, dtype=np.float64) + 0.5) * px_mm
+    ys = y_max - (np.arange(h, dtype=np.float64) + 0.5) * px_mm
+    XX, YY = np.meshgrid(xs, ys)
+
+    # Exact outer slider slab + lower pull tab matching generate.py
+    is_left = ox < 0.0
+    sx0, sx1 = (-37.5, -2.5) if is_left else (2.5, 37.5)
+    sy0, sy1 = (-27.5, 27.5)
+    in_slab = (XX >= sx0) & (XX <= sx1) & (YY >= sy0) & (YY <= sy1)
+    xm = 0.5 * (sx0 + sx1)
+    in_slab |= (XX >= xm - 5.0) & (XX <= xm + 5.0) & (YY >= sy0 - 12.0) & (YY <= sy0)
+
+    ch = np.zeros((h, w), dtype=bool)
+    for cell in grid_dict["cells"]:
+        if cell["state"] == "channel":
+            cx, cy = ox + cell["c"] * p, oy - cell["r"] * p
+            ch |= (np.abs(XX - cx) <= hw) & (np.abs(YY - cy) <= hw)
+    for e in grid_dict["h_edges"]:
+        if e["state"] == "channel":
+            r, c = e["r"], e["c"]
+            cx0, cx1, cy = ox + c * p, ox + (c + 1) * p, oy - r * p
+            ch |= (XX >= cx0 - hw) & (XX <= cx1 + hw) & (np.abs(YY - cy) <= hw)
+    for e in grid_dict["v_edges"]:
+        if e["state"] == "channel":
+            r, c = e["r"], e["c"]
+            cx, cy0, cy1 = ox + c * p, oy - r * p, oy - (r + 1) * p
+            ch |= (np.abs(XX - cx) <= hw) & (YY >= cy1 - hw) & (YY <= cy0 + hw)
+
+    wood = in_slab & (~ch)
     rgba = np.zeros((h, w, 4), dtype=np.uint8)
-    wood = labels_bin == 0
     # Subtle wood grain modulation along y so sliding correlation has strong vertical texture
     yy = np.arange(h, dtype=np.float32)[:, None]
-    grain = (6.0 * np.sin(yy * 0.35) + 4.0 * np.cos(yy * 0.13)).astype(np.float32)
+    grain = (6.0 * np.sin(yy * (0.35 * px_mm / 0.2)) + 4.0 * np.cos(yy * (0.13 * px_mm / 0.2))).astype(np.float32)
     for c in range(3):
-        ch = np.clip(BIRCH_BGR[c] + grain, 0, 255).astype(np.uint8)
-        rgba[..., c] = np.where(wood, ch, 0)
+        rgba[..., c] = np.clip(BIRCH_BGR[c] + grain, 0, 255).astype(np.uint8)
     rgba[..., 3] = np.where(wood, 255, 0).astype(np.uint8)
-    # Match generate.py's exact pixel-center convention: x_mm = x_min + (u + 0.5) * px_mm, y_mm = y_max - (v + 0.5) * px_mm
     T_mm_from_px = np.array(
         [[px_mm, 0.0, x_min + 0.5 * px_mm], [0.0, -px_mm, y_max - 0.5 * px_mm], [0.0, 0.0, 1.0]],
         dtype=np.float64,
@@ -258,8 +295,8 @@ def test_public_planar_video_end_to_end_and_negative_control(synthetic_sample: t
     lbl_r_gt = cv2.imread(str(out_dir / "maps" / "maze_right_labels.png"), cv2.IMREAD_GRAYSCALE)
     solve_doc = json.loads((out_dir / "model" / "search_result.json").read_text())
 
-    tex_l, T_l = _maze_rgba_texture(lbl_l_gt, gl["raster"])
-    tex_r, T_r = _maze_rgba_texture(lbl_r_gt, gr["raster"])
+    tex_l, T_l = _maze_rgba_texture(gl)
+    tex_r, T_r = _maze_rgba_texture(gr)
 
     w_c = int(round((CANON_X[1] - CANON_X[0]) / CANON_MM_PX))
     h_c = int(round((CANON_Y[1] - CANON_Y[0]) / CANON_MM_PX))
@@ -495,7 +532,12 @@ def test_public_planar_video_end_to_end_and_negative_control(synthetic_sample: t
         geom = fit_orthogonal_grid(st, roi_bounds_mm=roi_b, pitch_range_mm=(8.0, 12.5))
         assert abs(geom.pitch_x_mm - gen.PITCH_MM) <= 0.25
         assert abs(geom.pitch_y_mm - gen.PITCH_MM) <= 0.25
-        assert abs(geom.channel_width_x_mm - gen.CHANNEL_W_MM) <= 0.35
+        assert abs(geom.channel_width_x_mm - gen.CHANNEL_W_MM) <= 0.15, (
+            f"{mid} channel_width_x {geom.channel_width_x_mm:.3f} vs true {gen.CHANNEL_W_MM:.2f}"
+        )
+        assert abs(geom.channel_width_y_mm - gen.CHANNEL_W_MM) <= 0.15, (
+            f"{mid} channel_width_y {geom.channel_width_y_mm:.3f} vs true {gen.CHANNEL_W_MM:.2f}"
+        )
         gc = classify_orthogonal_grid(st, geom)
         cl_lbl = gc.classified_layer.labels
 
@@ -600,6 +642,49 @@ def test_public_planar_video_end_to_end_and_negative_control(synthetic_sample: t
         d_mm = edt_ho[v, u] / np.maximum(ppm, 1e-6)
         return float(np.median(d_mm)), float(np.percentile(d_mm, 90))
 
+    H_ho_mz = homography_at_depth(reg_ho.H_img_from_mm, K_MAT, depth_est.depth_mm)
+    win_img = cv2.warpPerspective(warped_maze_seq[heldout_ord][3].astype(np.uint8), reg_ho.H_img_from_mm @ T_canon_mm_from_px, (IMG_W, IMG_H), flags=cv2.INTER_NEAREST) > 0
+
+    # 7a. PRIMARY Stage-9 check: RECOVERED model (segmented front frame + stitched/classified maze maps) vs held-out footage!
+    rec_front_mask = (np.linalg.norm(canon.template_bgr.astype(np.float32) - TEAL_BGR[None, None, :], axis=2) < 35.0).astype(np.uint8)
+    rec_ff_cnts, _ = cv2.findContours(rec_front_mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    rec_ff_pts = []
+    for c in rec_ff_cnts:
+        if len(c) < 12:
+            continue
+        pts_px = c.reshape(-1, 2)
+        rec_ff_pts.append(np.column_stack([origin_c[0] + pts_px[:, 0] * CANON_MM_PX, origin_c[1] - pts_px[:, 1] * CANON_MM_PX]))
+    rec_ff_med, rec_ff_p90 = _edge_med_p90_mm(reg_ho.H_img_from_mm, np.vstack(rec_ff_pts))
+    assert rec_ff_med <= 0.30 and rec_ff_p90 <= 0.80, (
+        f"held-out RECOVERED front_frame failed: med={rec_ff_med:.3f}, p90={rec_ff_p90:.3f} mm"
+    )
+
+    rec_mz_pts = []
+    k3 = np.ones((3, 3), dtype=np.uint8)
+    for mid, q0 in [("maze_left", q0_l), ("maze_right", q0_r)]:
+        cmap = stitched_maps[mid]
+        q_y_ho = q0 + float(slide_tracks[mid][heldout_ord].shift_mm)
+        wall_u8 = (cmap.labels == 1).astype(np.uint8)
+        near_ch = cv2.dilate((cmap.labels == CHANNEL).astype(np.uint8), k3) > 0
+        cnts, _ = cv2.findContours(wall_u8, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+        for c in cnts:
+            pts_px = c.reshape(-1, 2)
+            # Keep only genuine wall-to-channel boundaries (exclude artificial seen/unseen stitch borders)
+            keep = near_ch[pts_px[:, 1], pts_px[:, 0]]
+            if not np.any(keep):
+                continue
+            pts_px = pts_px[keep]
+            pts_mm = np.column_stack([
+                cmap.origin_mm[0] + pts_px[:, 0] * cmap.mm_per_px,
+                cmap.origin_mm[1] - pts_px[:, 1] * cmap.mm_per_px + q_y_ho,
+            ])
+            rec_mz_pts.append(pts_mm)
+    rec_mz_med, rec_mz_p90 = _edge_med_p90_mm(H_ho_mz, np.vstack(rec_mz_pts), valid_mask_img=win_img)
+    assert rec_mz_med <= 0.30 and rec_mz_p90 <= 0.80, (
+        f"held-out RECOVERED maze_walls failed: med={rec_mz_med:.3f}, p90={rec_mz_p90:.3f} mm"
+    )
+
+    # 7b. SECONDARY 'pose-only' check: generator ground-truth geometry projected through recovered pose/depth/slides
     outer_mm, wins_mm, _ = _build_front_frame_polygons(gen)
     ff_pts = []
     for poly in [outer_mm] + wins_mm:
@@ -608,22 +693,23 @@ def test_public_planar_video_end_to_end_and_negative_control(synthetic_sample: t
             n = max(2, int(np.ceil(np.linalg.norm(b - a) / 0.5)))
             t = np.linspace(0.0, 1.0, n, endpoint=False)
             ff_pts.append(a[None, :] + t[:, None] * (b - a)[None, :])
-    ff_med, ff_p90 = _edge_med_p90_mm(reg_ho.H_img_from_mm, np.vstack(ff_pts))
-    assert ff_med <= 0.30 and ff_p90 <= 0.80, f"held-out front_frame edge check failed: med={ff_med:.3f}, p90={ff_p90:.3f} mm"
+    pose_ff_med, pose_ff_p90 = _edge_med_p90_mm(reg_ho.H_img_from_mm, np.vstack(ff_pts))
+    assert pose_ff_med <= 0.30 and pose_ff_p90 <= 0.80, (
+        f"held-out pose-only front_frame failed: med={pose_ff_med:.3f}, p90={pose_ff_p90:.3f} mm"
+    )
 
-    # Maze walls projected at d_est with tracked q_y_left/right, scored strictly inside open windows
-    H_ho_mz = homography_at_depth(reg_ho.H_img_from_mm, K_MAT, depth_est.depth_mm)
-    win_img = cv2.warpPerspective(warped_maze_seq[heldout_ord][3].astype(np.uint8), reg_ho.H_img_from_mm @ T_canon_mm_from_px, (IMG_W, IMG_H), flags=cv2.INTER_NEAREST) > 0
-    mz_pts = []
-    for mid, gt_lbl, gt_meta, q0 in [("maze_left", lbl_l_gt, gl["raster"], q0_l), ("maze_right", lbl_r_gt, gr["raster"], q0_r)]:
+    pose_mz_pts = []
+    for mid, tex_gt, T_gt, q0 in [("maze_left", tex_l, T_l, q0_l), ("maze_right", tex_r, T_r, q0_r)]:
         q_y_ho = q0 + float(slide_tracks[mid][heldout_ord].shift_mm)
-        cnts, _ = cv2.findContours((gt_lbl == 0).astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
-        ox_g, oy_min_g = float(gt_meta["origin_mm"][0]), float(gt_meta["origin_mm"][1])
-        px_g = float(gt_meta["pixel_size_mm"])
-        oy_max_g = oy_min_g + gt_lbl.shape[0] * px_g
+        cnts, _ = cv2.findContours((tex_gt[..., 3] > 0).astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
         for c in cnts:
             pts_px = c.reshape(-1, 2)
-            pts_mm = np.column_stack([ox_g + (pts_px[:, 0] + 0.5) * px_g, oy_max_g - (pts_px[:, 1] + 0.5) * px_g + q_y_ho])
-            mz_pts.append(pts_mm)
-    mz_med, mz_p90 = _edge_med_p90_mm(H_ho_mz, np.vstack(mz_pts), valid_mask_img=win_img)
-    assert mz_med <= 0.30 and mz_p90 <= 0.80, f"held-out maze_walls edge check failed: med={mz_med:.3f}, p90={mz_p90:.3f} mm"
+            pts_mm = np.column_stack([
+                T_gt[0, 0] * pts_px[:, 0] + T_gt[0, 2],
+                T_gt[1, 1] * pts_px[:, 1] + T_gt[1, 2] + q_y_ho,
+            ])
+            pose_mz_pts.append(pts_mm)
+    pose_mz_med, pose_mz_p90 = _edge_med_p90_mm(H_ho_mz, np.vstack(pose_mz_pts), valid_mask_img=win_img)
+    assert pose_mz_med <= 0.30 and pose_mz_p90 <= 0.80, (
+        f"held-out pose-only maze_walls failed: med={pose_mz_med:.3f}, p90={pose_mz_p90:.3f} mm"
+    )
