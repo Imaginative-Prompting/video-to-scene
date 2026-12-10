@@ -240,7 +240,9 @@ class PlanarRegistrar:
 
     def _blob_init_candidates(self, img_sig: np.ndarray) -> list[np.ndarray]:
         """Coarse similarity initializations H_img_from_tpl from the largest rigid-colour component's PCA pose."""
-        bw = (img_sig > 0.45).astype(np.uint8)
+        bw = (img_sig > 0.68).astype(np.uint8)
+        if int(bw.sum()) < 400:
+            bw = (img_sig > 0.48).astype(np.uint8)
         n_l, lbl, st, _ = cv2.connectedComponentsWithStats(bw)
         if n_l <= 1:
             return []
@@ -296,10 +298,11 @@ class PlanarRegistrar:
             ], dtype=np.float64)
             cands.append(H0)
 
-            # Rotate & scale the template rigid signal to match image scale*ds, then run padded matchTemplate
-            # (padding allows cropped close-ups where the template overhangs top/bottom of the image!).
-            rw = max(16, int(round(tw * sc * ds)))
-            rh = max(16, int(round(th * sc * ds)))
+            # Rotate & scale the template rigid signal into an unclipped rotated bounding box, then run padded
+            # matchTemplate (handles arbitrary in-plane rotations AND close-ups cropped at frame borders!).
+            ca_a, sa_a = abs(np.cos(ang)), abs(np.sin(ang))
+            rw = max(16, int(round((tw * ca_a + th * sa_a) * sc * ds)))
+            rh = max(16, int(round((tw * sa_a + th * ca_a) * sc * ds)))
             if rw <= 2 * img_ds.shape[1] and rh <= 2 * img_ds.shape[0]:
                 M_rot = cv2.getRotationMatrix2D((tw * 0.5, th * 0.5), float(-np.rad2deg(ang)), sc * ds)
                 M_rot[0, 2] += (rw * 0.5 - tw * 0.5)
@@ -310,6 +313,7 @@ class PlanarRegistrar:
                     pad_x, pad_y = rw // 2, rh // 2
                     img_pad = cv2.copyMakeBorder(img_ds, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=0.0)
                     res = cv2.matchTemplate(img_pad, tpl_r, cv2.TM_CCOEFF_NORMED, mask=msk_r)
+                    res[~np.isfinite(res)] = -1.0
                     _, max_v, _, max_loc = cv2.minMaxLoc(res)
                     if np.isfinite(max_v) and max_v > 0.25:
                         cx_m = (max_loc[0] - pad_x + rw * 0.5) / ds
@@ -321,6 +325,60 @@ class PlanarRegistrar:
                         ], dtype=np.float64)
                         cands.append(H1)
         return cands
+
+    def _rotation_sweep_candidates(self, img_sig: np.ndarray) -> list[np.ndarray]:
+        """Fallback coarse multi-angle/multi-scale template search when SIFT & PCA fail (e.g. heavily rotated or
+        hand-occluded handheld views). Returns top-4 similarity homographies."""
+        # Suppress low-similarity background so non-rigid edges never outscore the rigid foreground silhouette.
+        sig_fg = np.clip((img_sig - 0.62) / 0.38, 0.0, 1.0).astype(np.float32)
+        tpl_fg = np.clip((self.tpl_full - 0.62) / 0.38, 0.0, 1.0).astype(np.float32)
+        if float(sig_fg.max()) < 0.25:
+            return []
+        ih, iw = img_sig.shape
+        th, tw = self.tpl_full.shape
+        ds = min(1.0, 160.0 / max(iw, 1))
+        img_ds = cv2.resize(sig_fg, (max(32, int(round(iw * ds))), max(32, int(round(ih * ds)))),
+                            interpolation=cv2.INTER_AREA)
+
+        scored: list[tuple[float, float, float, np.ndarray]] = []
+        for sc in (0.55, 0.75, 0.95, 1.20, 1.50):
+            for deg in range(-180, 180, 15):
+                ang = float(np.deg2rad(deg))
+                ca_a, sa_a = abs(np.cos(ang)), abs(np.sin(ang))
+                rw = max(14, int(round((tw * ca_a + th * sa_a) * sc * ds)))
+                rh = max(14, int(round((tw * sa_a + th * ca_a) * sc * ds)))
+                if rw > 2 * img_ds.shape[1] or rh > 2 * img_ds.shape[0]:
+                    continue
+                M_rot = cv2.getRotationMatrix2D((tw * 0.5, th * 0.5), float(-deg), sc * ds)
+                M_rot[0, 2] += (rw * 0.5 - tw * 0.5)
+                M_rot[1, 2] += (rh * 0.5 - th * 0.5)
+                tpl_r = cv2.warpAffine(tpl_fg, M_rot, (rw, rh), flags=cv2.INTER_LINEAR)
+                pad_x, pad_y = rw // 2, rh // 2
+                img_pad = cv2.copyMakeBorder(img_ds, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=0.0)
+                res = cv2.matchTemplate(img_pad, tpl_r, cv2.TM_CCOEFF_NORMED)
+                res[~np.isfinite(res)] = -1.0
+                _, max_v, _, max_loc = cv2.minMaxLoc(res)
+                if max_v > 0.35:
+                    cx_m = (max_loc[0] - pad_x + rw * 0.5) / ds
+                    cy_m = (max_loc[1] - pad_y + rh * 0.5) / ds
+                    ca, sa = np.cos(ang) * sc, np.sin(ang) * sc
+                    H1 = np.array([
+                        [ca, -sa, cx_m - (ca * tw * 0.5 - sa * th * 0.5)],
+                        [sa,  ca, cy_m - (sa * tw * 0.5 + ca * th * 0.5)],
+                        [0.0, 0.0, 1.0],
+                    ], dtype=np.float64)
+                    scored.append((float(max_v), sc, float(deg), H1))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        # Keep top-4 distinct (angle, scale) peaks so one false small-scale match doesn't crowd out the true pose!
+        out: list[np.ndarray] = []
+        used: list[tuple[float, float]] = []
+        for _mv, sc, deg, H in scored:
+            if all(abs(deg - d0) > 25 or abs(sc - s0) > 0.25 for s0, d0 in used):
+                out.append(H)
+                used.append((sc, deg))
+                if len(out) >= 4:
+                    break
+        return out
 
     def _refine_ecc_stage(self, img_sig: np.ndarray, valid_img: np.ndarray, H_img_from_tpl: np.ndarray,
                           scale: float, motion_type: int, max_iters: int, eps: float) -> tuple[np.ndarray | None, float]:
@@ -446,6 +504,13 @@ class PlanarRegistrar:
                     best_H, best_cc, best_inl, best_method = H_ref, cc, 0, "blob+ecc"
                 if best_cc >= 0.90:
                     break
+            if best_cc < self.min_ecc_cc:
+                for H0 in self._rotation_sweep_candidates(img_sig):
+                    H_ref, cc = self._refine_ecc(bgr, H0, pyramid=True)
+                    if H_ref is not None and cc > best_cc:
+                        best_H, best_cc, best_inl, best_method = H_ref, cc, 0, "rotsweep+ecc"
+                    if best_cc >= 0.90:
+                        break
 
         if best_H is None:
             return FrameRegistration(ordinal=ordinal, time_s=time_s, ok=False, inliers=inliers,

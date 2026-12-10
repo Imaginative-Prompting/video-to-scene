@@ -98,7 +98,7 @@ def stitch_layer_raster(
     frames: Sequence[tuple[int, np.ndarray]],
     registrations: Sequence[FrameRegistration],
     shifts_mm: Sequence[tuple[float, float] | None],
-    K: np.ndarray,
+    K: np.ndarray | Sequence[np.ndarray],
     depth_mm: float,
     x_bounds_mm: tuple[float, float],
     y_bounds_mm: tuple[float, float],
@@ -107,6 +107,7 @@ def stitch_layer_raster(
     canonical: CanonicalFrame | None = None,
     min_view_cos: float = 0.65,
     obliquity_power: float = 8.0,
+    lip_taper_mm: float = 0.0,
 ) -> StitchedLayer:
     """Stitch a metric raster at `mm_per_px` in the layer's own coordinate frame with exact depth parallax correction.
 
@@ -129,16 +130,18 @@ def stitch_layer_raster(
     seen = np.zeros((h, w), dtype=np.int32)
     n_used = 0
 
+    is_K_single = isinstance(K, np.ndarray) and K.ndim == 2
     for i, ((_ord, bgr), reg, sh) in enumerate(zip(frames, registrations, shifts_mm)):
         if not reg.ok or reg.H_img_from_mm is None or sh is None:
             continue
-        vcos = view_cos_angle(reg.H_img_from_mm, K)
+        K_i = K if is_K_single else K[i]
+        vcos = view_cos_angle(reg.H_img_from_mm, K_i)
         if vcos < min_view_cos:
             continue
 
         dx, dy = float(sh[0]), float(sh[1])
         # Exact homography at layer depth: canonical_layer_mm -> image_px.
-        H_d = homography_at_depth(reg.H_img_from_mm, K, depth_mm)
+        H_d = homography_at_depth(reg.H_img_from_mm, K_i, depth_mm)
         # Layer local coord (xl, yl) sits at canonical coord (xl + dx, yl + dy).
         H_img_from_out = H_d @ _translation_mm(dx, dy) @ T_mm_from_out
 
@@ -153,29 +156,43 @@ def stitch_layer_raster(
                                      borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 127
 
         vis = in_src
+        border_wt = None
         if valid_mask_in_canonical is not None and canonical is not None:
             cmask = valid_mask_in_canonical(i, bgr, reg)
             # Project each layer pixel (xl, yl) at depth `depth_mm` through the camera onto the FRONT plane (z=0)
             # where the rigid frame and pins live! That handles parallax of the occluding front frame lip exactly!
             # x_front_px = T_px_from_mm * inv(H_frame) * H_d * [xl+dx, yl+dy, 1]
             H_front_from_out = canonical.T_px_from_mm @ reg.H_mm_from_img @ H_img_from_out
-            vis_front = cv2.warpPerspective(cmask.astype(np.uint8) * 255, H_front_from_out, (w, h),
-                                            flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP,
-                                            borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 127
+            vis_front_u8 = cv2.warpPerspective(cmask.astype(np.uint8) * 255, H_front_from_out, (w, h),
+                                               flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP,
+                                               borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            vis_front = vis_front_u8 > 127
             vis &= vis_front
+            # Optionally down-weight pixels grazing within `lip_taper_mm` of an occluding front-frame lip so cast rim
+            # shadows on grazing frames never drown out frames where the same pixel sits cleanly in an opening.
+            if lip_taper_mm > 0.0 and np.any(vis):
+                d_lip_mm = cv2.distanceTransform(vis.astype(np.uint8), cv2.DIST_L2, 3) * mm_per_px
+                border_wt = np.clip(d_lip_mm / lip_taper_mm, 0.05, 1.0) ** 2
 
         if not np.any(vis):
             continue
 
         # Weight strongly by face-on viewing obliquity so oblique channel side-walls never smear face-on edges!
-        wt = float((vcos ** obliquity_power) * max(reg.ecc_cc, 0.2))
+        base_wt = float((vcos ** obliquity_power) * max(reg.ecc_cc, 0.2))
         wf = warped.astype(np.float64)
         gf = cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY).astype(np.float64)
 
-        bgr_sum[vis] += wt * wf[vis]
-        g_sum[vis] += wt * gf[vis]
-        g2_sum[vis] += wt * (gf[vis] ** 2)
-        wt_sum[vis] += wt
+        if border_wt is not None:
+            w_pix = base_wt * border_wt[vis].astype(np.float64)
+            bgr_sum[vis] += w_pix[:, None] * wf[vis]
+            g_sum[vis] += w_pix * gf[vis]
+            g2_sum[vis] += w_pix * (gf[vis] ** 2)
+            wt_sum[vis] += w_pix
+        else:
+            bgr_sum[vis] += base_wt * wf[vis]
+            g_sum[vis] += base_wt * gf[vis]
+            g2_sum[vis] += base_wt * (gf[vis] ** 2)
+            wt_sum[vis] += base_wt
         seen[vis] += 1
         n_used += 1
 

@@ -6,7 +6,15 @@ track sliding pins and sliding sheets, and stitch 0.1 mm/px metric rasters.
 """
 from __future__ import annotations
 
-from v2s.planar import depth, frame, state, stitch
+from v2s.planar import depth, frame, grid, state, stitch
+from v2s.planar.grid import (
+    GridClassification,
+    GridElement,
+    GridGeometry,
+    classify_orthogonal_grid,
+    fit_orthogonal_grid,
+    render_grid_overlay,
+)
 from v2s.planar.depth import (
     DepthEstimate,
     decompose_homography,
@@ -44,6 +52,9 @@ __all__ = [
     "ClassifiedLayer",
     "DepthEstimate",
     "FrameRegistration",
+    "GridClassification",
+    "GridElement",
+    "GridGeometry",
     "PinObservation",
     "PlanarRegistrar",
     "SlideObservation",
@@ -54,14 +65,18 @@ __all__ = [
     "WALL",
     "check_linked_pairs",
     "classify_layer_wall_channel",
+    "classify_orthogonal_grid",
     "colorize_classified_map",
     "decompose_homography",
     "depth",
     "estimate_focal_from_homographies",
     "estimate_layer_depth",
+    "fit_orthogonal_grid",
     "frame",
+    "grid",
     "homography_at_depth",
     "pinhole_K",
+    "render_grid_overlay",
     "rigid_edge_signal",
     "state",
     "stitch",
