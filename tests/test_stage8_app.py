@@ -214,3 +214,59 @@ def test_stage8_run_on_synthetic_project(tmp_path):
     )
     res3 = s08_stage.run(project, out, dict(s08_stage.SETTINGS), log=lambda *_: None)
     assert res3["gate"].verdict == "PASS"
+
+
+def test_color_gate_ciede2000_reference_and_bar(tmp_path):
+    """Verify exact CIEDE2000 against Sharma-Wu-Dalal (2005) reference pairs and enforce ΔE2000 <= 10 bar."""
+    import cv2
+    from v2s.stages.s08_app.color_gate import (
+        DEFAULT_MAX_DE2000,
+        delta_e_2000,
+        delta_e_2000_lab,
+        evaluate_color_gate,
+    )
+
+    assert DEFAULT_MAX_DE2000 == 10.0
+
+    # Published Sharma, Wu, Dalal (2005) CIEDE2000 test pairs (exact to 4 decimal places)
+    assert abs(delta_e_2000_lab((50.0, 2.6772, -79.7751), (50.0, 0.0, -82.7485)) - 2.0425) < 1e-4
+    assert abs(delta_e_2000_lab((50.0, 3.1571, -77.2803), (50.0, 0.0, -82.7485)) - 2.8615) < 1e-4
+    assert abs(delta_e_2000_lab((50.0, 2.8361, -74.0200), (50.0, 0.0, -82.7485)) - 3.4412) < 1e-4
+    assert abs(delta_e_2000_lab((50.0, -1.3802, -84.2814), (50.0, 0.0, -82.7485)) - 1.0000) < 1e-4
+    assert delta_e_2000((111, 28, 24), (111, 28, 24)) == 0.0
+    # Dusty rose [168,102,98] vs deep maroon [111,28,24] MUST fail the <= 10 bar!
+    assert delta_e_2000((168, 102, 98), (111, 28, 24)) > DEFAULT_MAX_DE2000
+
+    # Synthetic render + ID pass test: good maroon passes, dusty rose fails!
+    parts_path = tmp_path / "parts.json"
+    parts_path.write_text(json.dumps({
+        "parts": [
+            {"id": "front", "name": "Front", "color": [111, 28, 24], "material": "painted_wood"},
+            {"id": "birch", "name": "Birch", "color": [209, 180, 150], "material": "birch_ply"},
+        ]
+    }))
+    id_img = np.zeros((40, 80, 3), dtype=np.uint8)
+    id_img[:, :40] = (255, 0, 1)  # BGR -> R=1 (front), G=0, B=255 (lit)
+    id_img[:, 40:] = (255, 0, 2)  # BGR -> R=2 (birch), G=0, B=255 (lit)
+    id_path = tmp_path / "id.png"
+    cv2.imwrite(str(id_path), id_img)
+
+    # Passing render (within bar)
+    ren_ok = np.zeros((40, 80, 3), dtype=np.uint8)
+    ren_ok[:, :40] = (26, 30, 114)    # BGR for RGB (114, 30, 26)
+    ren_ok[:, 40:] = (148, 178, 206)  # BGR for RGB (206, 178, 148)
+    ok_path = tmp_path / "ok.png"
+    cv2.imwrite(str(ok_path), ren_ok)
+    rep_ok = evaluate_color_gate(ok_path, id_path, parts_path, ["front", "birch"])
+    assert rep_ok["ok"] is True
+    assert rep_ok["max_de2000_nonmetal"] <= DEFAULT_MAX_DE2000
+
+    # Failing render (dusty rose front -> must fail!)
+    ren_bad = ren_ok.copy()
+    ren_bad[:, :40] = (98, 102, 168)  # BGR for RGB (168, 102, 98)
+    bad_path = tmp_path / "bad.png"
+    cv2.imwrite(str(bad_path), ren_bad)
+    rep_bad = evaluate_color_gate(bad_path, id_path, parts_path, ["front", "birch"])
+    assert rep_bad["ok"] is False
+    assert rep_bad["failed_parts"] == ["front"]
+
