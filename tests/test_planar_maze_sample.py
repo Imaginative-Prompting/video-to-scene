@@ -15,6 +15,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+import cv2
+import numpy as np
 import pytest
 import trimesh
 
@@ -150,3 +152,89 @@ def test_node_sequence_suite_on_regenerated_model(generated_sample: tuple[Path, 
         text=True,
     )
     assert proc.returncode == 0, f"Node sequence test failed:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_raster_channel_and_wall_run_lengths_exact_no_inflation(generated_sample: tuple[Path, dict]):
+    """Verify pixel-centre rasterization has zero boundary inflation: every 5.0 mm channel is
+    exact 25 px (0.2 mm/px) and every 5.0 mm wall is exact 25 px in both X and Y."""
+    out_dir, _ = generated_sample
+
+    def _runs(arr: np.ndarray) -> list[tuple[int, int]]:
+        chg = np.where(np.diff(arr) != 0)[0] + 1
+        starts = np.concatenate([[0], chg])
+        ends = np.concatenate([chg, [len(arr)]])
+        return [(int(arr[s]), int(e - s)) for s, e in zip(starts, ends)]
+
+    def _run_len_at(arr: np.ndarray, idx: int) -> tuple[int, int]:
+        val = int(arr[idx])
+        lo = idx
+        while lo > 0 and int(arr[lo - 1]) == val:
+            lo -= 1
+        hi = idx
+        while hi + 1 < len(arr) and int(arr[hi + 1]) == val:
+            hi += 1
+        return val, hi - lo + 1
+
+    for side in ("left", "right"):
+        g = json.loads((out_dir / "maps" / f"maze_{side}_grid.json").read_text())
+        lbl = cv2.imread(str(out_dir / "maps" / f"maze_{side}_labels.png"), cv2.IMREAD_GRAYSCALE)
+        assert lbl is not None
+        rm = g["raster"]
+        ox, oy = float(rm["origin_mm"][0]), float(rm["origin_mm"][1])
+        px = float(rm["pixel_size_mm"])
+        h, w = lbl.shape
+        y_max = oy + h * px
+        geom = g["geometry"]
+        n_rows, n_cols = int(geom["n_rows"]), int(geom["n_cols"])
+        gx0, gy0 = float(geom["origin_x_mm"]), float(geom["origin_y_mm"])
+        pitch_x, pitch_y = float(geom["pitch_x_mm"]), float(geom["pitch_y_mm"])
+
+        def col_px(x_mm: float) -> int:
+            return int(round((x_mm - ox) / px - 0.5))
+
+        def row_px(y_mm: float) -> int:
+            return int(round((y_max - y_mm) / px - 0.5))
+
+        # 1. Horizontal slices through all 5 cell rows: every wall run == 25 px; channel runs in {25, 75, 125}
+        for r in range(n_rows):
+            ry = row_px(gy0 - r * pitch_y)
+            inner = _runs(lbl[ry, :])[1:-1]  # strip outer background channel on left & right
+            for val, ln in inner:
+                if val == 0:
+                    assert ln == 25, f"{side} row {r}: expected 25 px wall, got {ln} px"
+                else:
+                    assert ln in (25, 75, 125), f"{side} row {r}: unexpected channel run {ln} px"
+
+        # 2. Vertical slices through all 3 cell columns: every interior wall == 25 px; channel runs in {25, 75, 125, 225}
+        for c in range(n_cols):
+            cx = col_px(gx0 + c * pitch_x)
+            inner = _runs(lbl[:, cx])[1:-1]  # strip outer background top & bottom
+            assert inner[0][0] == 0 and inner[-1][0] == 0
+            for val, ln in inner[1:-1]:
+                if val == 0:
+                    assert ln == 25, f"{side} col {c}: expected 25 px interior wall, got {ln} px"
+                else:
+                    assert ln in (25, 75, 125, 225), f"{side} col {c}: unexpected channel run {ln} px"
+
+        # 3. Every h_edge midpoint: open channel is exact 25 px tall vertically; closed wall is exact 25 px wide horizontally
+        for e in g["h_edges"]:
+            mx = col_px(gx0 + (int(e["c"]) + 0.5) * pitch_x)
+            my = row_px(gy0 - int(e["r"]) * pitch_y)
+            if e["state"] == "channel":
+                val, ln = _run_len_at(lbl[:, mx], my)
+                assert (val, ln) == (1, 25), f"{side} open h_edge ({e['r']},{e['c']}): got {(val, ln)}"
+            else:
+                val, ln = _run_len_at(lbl[my, :], mx)
+                assert (val, ln) == (0, 25), f"{side} closed h_edge ({e['r']},{e['c']}): got {(val, ln)}"
+
+        # 4. Every v_edge midpoint: open channel is exact 25 px wide horizontally; closed wall is exact 25 px tall vertically
+        for e in g["v_edges"]:
+            mx = col_px(gx0 + int(e["c"]) * pitch_x)
+            my = row_px(gy0 - (int(e["r"]) + 0.5) * pitch_y)
+            if e["state"] == "channel":
+                val, ln = _run_len_at(lbl[my, :], mx)
+                assert (val, ln) == (1, 25), f"{side} open v_edge ({e['r']},{e['c']}): got {(val, ln)}"
+            else:
+                val, ln = _run_len_at(lbl[:, mx], my)
+                assert (val, ln) == (0, 25), f"{side} closed v_edge ({e['r']},{e['c']}): got {(val, ln)}"
+
