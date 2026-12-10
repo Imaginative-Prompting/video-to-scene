@@ -13,6 +13,7 @@ import { GLTFLoader } from "./vendor/three/jsm/loaders/GLTFLoader.js";
 import { PLYLoader } from "./vendor/three/jsm/loaders/PLYLoader.js";
 import { RoomEnvironment } from "./vendor/three/jsm/environments/RoomEnvironment.js";
 import { evaluateCameraPath, buildDefaultCameraPath } from "./cameraPath.js";
+import { evaluateSequence, sequenceDuration } from "./sequence.js";
 import { evaluateTrack, loadScene, trackDuration } from "./sim/src/index.js";
 
 const consoleErrors = [];
@@ -23,6 +24,7 @@ const params = new URLSearchParams(window.location.search);
 const isCapture = params.get("capture") === "1" || params.get("capture") === "true";
 const initialTimeParam = params.has("t") ? Number(params.get("t")) : null;
 const initialTrackParam = params.get("track");
+const initialSequenceParam = params.get("sequence");
 const initialReverse = params.get("reverse") === "1" || params.get("reverse") === "true";
 const initialLabels = params.get("labels") === "1" || params.get("labels") === "true";
 const useCameraPathParam = params.has("camera") ? params.get("camera") !== "free" : isCapture;
@@ -650,6 +652,7 @@ const state = {
   time: initialTimeParam ?? 0,
   duration: 10.0,
   activeTrackId: null,
+  activeSequenceId: null,
   /** @type {any} */
   partsDoc: null,
   /** @type {any} */
@@ -662,6 +665,8 @@ const state = {
   jointNodes: new Map(),
   /** @type {Map<string, any>} */
   tracks: new Map(),
+  /** @type {Map<string, any>} */
+  sequences: new Map(),
   // Live XPBD engine state (when mechanism.json v2 has dynamic strands/bodies)
   hasDynamicSim: false,
   /** @type {any} */
@@ -715,7 +720,7 @@ function buildDynamicSimVisuals(mechDoc) {
       // Rounded-rim disc (local Z in world -> local Y in glTF)
       geom = new THREE.CylinderGeometry(shape.radius, shape.radius, shape.height, 48);
     }
-    const mat = buildPartMaterial({ id, name: id, color: shape.kind === "disc" ? [230, 110, 40] : [180, 185, 195] }, null);
+    const mat = buildPartMaterials({ id, name: id, color: shape.kind === "disc" ? [230, 110, 40] : [180, 185, 195] }, null).faceMat;
     const mesh = new THREE.Mesh(geom, mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -840,42 +845,60 @@ function resetAllNodesToRest() {
   }
 }
 
+function getTrackDurationById(trackId) {
+  const tr = state.tracks.get(trackId);
+  return tr ? trackDuration(tr) : 0;
+}
+
+function applyTrackPose(tr, localTime, reverseFlag) {
+  const sample = evaluateTrack(tr, localTime, { reverse: reverseFlag });
+
+  for (const [jid, val] of Object.entries(sample.joints)) {
+    const j = state.jointNodes.get(jid);
+    if (!j) continue;
+    if (j.spec.kind === "prismatic") {
+      j.node.position.copy(j.basePos).addScaledVector(j.axisGltf, val);
+    } else {
+      _rotQ.setFromAxisAngle(j.axisGltf, val);
+      j.node.quaternion.copy(j.baseQuat).premultiply(_rotQ);
+    }
+  }
+
+  for (const [bid, pose] of Object.entries(sample.bodies)) {
+    const p = state.partNodes.get(bid);
+    if (!p) continue;
+    if (pose.pos) {
+      // Track body offsets from PlyStack/mechanism.json are in world (+Z up) unless marked gltf
+      const off = tr.frame === "gltf"
+        ? new THREE.Vector3(pose.pos[0], pose.pos[1], pose.pos[2])
+        : worldToGltfVec3(pose.pos);
+      p.node.position.copy(p.basePos).add(off);
+    }
+    if (pose.quat) {
+      const q = new THREE.Quaternion(pose.quat[1], pose.quat[2], pose.quat[3], pose.quat[0]);
+      p.node.quaternion.copy(p.baseQuat).premultiply(q);
+    }
+  }
+}
+
 function applyMechanismAt(t) {
   resetAllNodesToRest();
 
-  // 1. Keyframed track (if active)
-  if (state.activeTrackId && state.tracks.has(state.activeTrackId)) {
+  // 1. Named sequence timeline (if active)
+  if (state.activeSequenceId && state.sequences.has(state.activeSequenceId)) {
+    const seq = state.sequences.get(state.activeSequenceId);
+    const dur = Math.max(sequenceDuration(seq), 1e-6);
+    const tEff = state.reverse ? dur - Math.max(0, Math.min(dur, t)) : t;
+    const ev = evaluateSequence(seq, getTrackDurationById, tEff);
+    if (ev.trackId && state.tracks.has(ev.trackId)) {
+      applyTrackPose(state.tracks.get(ev.trackId), ev.localTime, false);
+    }
+  } else if (state.activeTrackId && state.tracks.has(state.activeTrackId)) {
+    // 2. Single keyframed track (if active)
     const tr = state.tracks.get(state.activeTrackId);
-    const sample = evaluateTrack(tr, t, { reverse: state.reverse });
-
-    for (const [jid, val] of Object.entries(sample.joints)) {
-      const j = state.jointNodes.get(jid);
-      if (!j) continue;
-      if (j.spec.kind === "prismatic") {
-        j.node.position.copy(j.basePos).addScaledVector(j.axisGltf, val);
-      } else {
-        _rotQ.setFromAxisAngle(j.axisGltf, val);
-        j.node.quaternion.copy(j.baseQuat).premultiply(_rotQ);
-      }
-    }
-
-    for (const [bid, pose] of Object.entries(sample.bodies)) {
-      const p = state.partNodes.get(bid);
-      if (!p) continue;
-      if (pose.pos) {
-        // Track body offsets from PlyStack/mechanism.json are in world (+Z up) unless marked gltf
-        const off = tr.frame === "gltf"
-          ? new THREE.Vector3(pose.pos[0], pose.pos[1], pose.pos[2])
-          : worldToGltfVec3(pose.pos);
-        p.node.position.copy(p.basePos).add(off);
-      }
-      if (pose.quat) {
-        const q = new THREE.Quaternion(pose.quat[1], pose.quat[2], pose.quat[3], pose.quat[0]);
-        p.node.quaternion.copy(p.baseQuat).premultiply(q);
-      }
-    }
+    applyTrackPose(tr, t, state.reverse);
   } else {
-    // 2. Constant-RPM joints (mechanism.json v1, e.g. De Kat winding wheel)
+    // 3. Constant-RPM joints (mechanism.json v1, e.g. De Kat winding wheel)
     for (const j of state.jointNodes.values()) {
       const rpm = j.spec.rpm;
       if (typeof rpm === "number" && Number.isFinite(rpm) && rpm !== 0) {
@@ -887,15 +910,26 @@ function applyMechanismAt(t) {
     }
   }
 
-  // 3. Live XPBD dynamic sim
+  // 4. Live XPBD dynamic sim
   if (state.hasDynamicSim) {
     advanceDynamicSimTo(t);
   }
 }
 
 function applyCameraAt(t) {
-  if (!state.useCameraPath || !state.cameraPath) return;
-  const pose = evaluateCameraPath(state.cameraPath, t);
+  if (!state.useCameraPath) return;
+  let pose = null;
+  if (state.activeSequenceId && state.sequences.has(state.activeSequenceId)) {
+    const seq = state.sequences.get(state.activeSequenceId);
+    const dur = Math.max(sequenceDuration(seq), 1e-6);
+    const tEff = state.reverse ? dur - Math.max(0, Math.min(dur, t)) : t;
+    const ev = evaluateSequence(seq, getTrackDurationById, tEff);
+    pose = ev.camera;
+  }
+  if (!pose && state.cameraPath) {
+    pose = evaluateCameraPath(state.cameraPath, t);
+  }
+  if (!pose) return;
   camera.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
   camera.fov = pose.fov;
   camera.updateProjectionMatrix();
@@ -966,12 +1000,20 @@ function fitStudioToScene() {
     if (state.simGroup.children.length > 0) box.expandByObject(state.simGroup);
   };
 
-  // Sample assembled rest pose AND keyframe poses of active/all tracks so neither ground nor camera clips exploded/moving parts
+  // Sample assembled rest pose AND keyframe poses of active sequence/track so neither ground nor shadow frustum clips moving parts
+  const savedSeq = state.activeSequenceId;
   const savedTrack = state.activeTrackId;
   const savedRev = state.reverse;
   resetAllNodesToRest();
   expandCurrent();
-  if (savedTrack && state.tracks.has(savedTrack)) {
+  if (savedSeq && state.sequences.has(savedSeq)) {
+    const seq = state.sequences.get(savedSeq);
+    const dur = sequenceDuration(seq);
+    for (let i = 0; i <= 16; i++) {
+      applyMechanismAt((i / 16) * dur);
+      expandCurrent();
+    }
+  } else if (savedTrack && state.tracks.has(savedTrack)) {
     const tr = state.tracks.get(savedTrack);
     const dur = trackDuration(tr);
     for (const frac of [0, 0.25, 0.5, 0.75, 1.0]) {
@@ -979,6 +1021,7 @@ function fitStudioToScene() {
       expandCurrent();
     }
   }
+  state.activeSequenceId = savedSeq;
   state.activeTrackId = savedTrack;
   state.reverse = savedRev;
   resetAllNodesToRest();
@@ -1050,7 +1093,14 @@ function fitStudioToScene() {
       camera.aspect
     );
   }
-  const initCam = evaluateCameraPath(state.cameraPath, state.time);
+  let initCam = null;
+  if (state.activeSequenceId && state.sequences.has(state.activeSequenceId)) {
+    const ev = evaluateSequence(state.sequences.get(state.activeSequenceId), getTrackDurationById, state.time);
+    initCam = ev.camera;
+  }
+  if (!initCam) {
+    initCam = evaluateCameraPath(state.cameraPath, state.time);
+  }
   camera.position.set(initCam.pos[0], initCam.pos[1], initCam.pos[2]);
   camera.fov = initCam.fov;
   camera.updateProjectionMatrix();
@@ -1081,29 +1131,57 @@ function syncHudReadout() {
   btnLabels.classList.toggle("active", state.showLabels);
 }
 
+function syncTrackButtons() {
+  for (const btn of trackListEl.querySelectorAll("button")) {
+    const isSeq = Boolean(btn.dataset.sequenceId);
+    const active = isSeq
+      ? btn.dataset.sequenceId === (state.activeSequenceId ?? "")
+      : !state.activeSequenceId && btn.dataset.trackId === (state.activeTrackId ?? "");
+    btn.classList.toggle("active", active);
+  }
+}
+
+function setActiveSequence(seqId, opts = {}) {
+  state.activeSequenceId = seqId;
+  state.activeTrackId = null;
+  if (opts.reverse !== undefined) state.reverse = Boolean(opts.reverse);
+  const seq = seqId ? state.sequences.get(seqId) : null;
+  if (seq) {
+    state.duration = Math.max(sequenceDuration(seq), 0.1);
+  }
+  syncTrackButtons();
+  renderFrameAt(opts.t ?? 0);
+}
+
 function setActiveTrack(trackId, opts = {}) {
+  state.activeSequenceId = null;
   state.activeTrackId = trackId;
   if (opts.reverse !== undefined) state.reverse = Boolean(opts.reverse);
   const tr = trackId ? state.tracks.get(trackId) : null;
   if (tr) {
     state.duration = Math.max(trackDuration(tr), 0.1);
   }
-  for (const btn of trackListEl.querySelectorAll("button")) {
-    btn.classList.toggle("active", btn.dataset.trackId === (trackId ?? ""));
-  }
+  syncTrackButtons();
   renderFrameAt(opts.t ?? 0);
 }
 
 function populateTrackButtons() {
   trackListEl.innerHTML = "";
+  for (const [sid, seq] of state.sequences.entries()) {
+    const b = document.createElement("button");
+    b.textContent = seq.name || sid.replace(/_/g, " ");
+    b.dataset.sequenceId = sid;
+    b.addEventListener("click", () => setActiveSequence(sid, { t: 0 }));
+    trackListEl.appendChild(b);
+  }
   for (const [tid] of state.tracks.entries()) {
     const b = document.createElement("button");
     b.textContent = tid.replace(/_/g, " ");
     b.dataset.trackId = tid;
-    b.classList.toggle("active", tid === state.activeTrackId);
     b.addEventListener("click", () => setActiveTrack(tid, { t: 0 }));
     trackListEl.appendChild(b);
   }
+  syncTrackButtons();
 }
 
 btnPlay.addEventListener("click", () => {
@@ -1199,10 +1277,11 @@ async function init() {
   const fileSet = manifest && Array.isArray(manifest.files) ? new Set(manifest.files) : null;
   const hasFile = (name) => (fileSet ? fileSet.has(name) : true);
 
-  const [partsDoc, mechDoc, camPath] = await Promise.all([
+  const [partsDoc, mechDoc, camPath, seqDoc] = await Promise.all([
     hasFile("parts.json") ? fetchJsonOptional("./parts.json") : Promise.resolve(null),
     hasFile("mechanism.json") ? fetchJsonOptional("./mechanism.json") : Promise.resolve(null),
     hasFile("camera_path.json") ? fetchJsonOptional("./camera_path.json") : Promise.resolve(null),
+    hasFile("sequence.json") ? fetchJsonOptional("./sequence.json") : Promise.resolve(null),
   ]);
   state.partsDoc = partsDoc;
   state.mechDoc = mechDoc;
@@ -1223,15 +1302,41 @@ async function init() {
       state.tracks.set(tr.id, tr);
     }
   }
-  if (initialTrackParam && state.tracks.has(initialTrackParam)) {
+
+  // Register named sequences from sequence.json and/or mechanism.json
+  const registerSeq = (s) => {
+    if (s && typeof s === "object" && Array.isArray(s.segments)) {
+      const id = String(s.id || "default");
+      state.sequences.set(id, { ...s, id });
+    }
+  };
+  if (Array.isArray(seqDoc)) {
+    for (const s of seqDoc) registerSeq(s);
+  } else if (seqDoc && Array.isArray(seqDoc.sequences)) {
+    for (const s of seqDoc.sequences) registerSeq(s);
+  } else if (seqDoc) {
+    registerSeq(seqDoc);
+  }
+  if (Array.isArray(mechDoc?.sequences)) {
+    for (const s of mechDoc.sequences) registerSeq(s);
+  }
+
+  if (initialSequenceParam && state.sequences.has(initialSequenceParam)) {
+    state.activeSequenceId = initialSequenceParam;
+  } else if (initialTrackParam && state.tracks.has(initialTrackParam)) {
     state.activeTrackId = initialTrackParam;
+  } else if (state.sequences.size > 0) {
+    const pref = seqDoc?.activeSequence || mechDoc?.activeSequence;
+    state.activeSequenceId = pref && state.sequences.has(pref) ? pref : state.sequences.keys().next().value;
   } else if (mechDoc?.activeTrack && state.tracks.has(mechDoc.activeTrack)) {
     state.activeTrackId = mechDoc.activeTrack;
   } else if (state.tracks.size > 0) {
     state.activeTrackId = state.tracks.keys().next().value;
   }
 
-  if (state.activeTrackId && state.tracks.has(state.activeTrackId)) {
+  if (state.activeSequenceId && state.sequences.has(state.activeSequenceId)) {
+    state.duration = Math.max(sequenceDuration(state.sequences.get(state.activeSequenceId)), 0.1);
+  } else if (state.activeTrackId && state.tracks.has(state.activeTrackId)) {
     state.duration = Math.max(trackDuration(state.tracks.get(state.activeTrackId)), 0.1);
   } else if (camPath?.duration) {
     state.duration = camPath.duration;
@@ -1330,6 +1435,7 @@ async function init() {
   const subtitleParts = [];
   if (state.partNodes.size > 0) subtitleParts.push(`${state.partNodes.size} parts`);
   if (state.jointNodes.size > 0) subtitleParts.push(`${state.jointNodes.size} joints`);
+  if (state.sequences.size > 0) subtitleParts.push(`${state.sequences.size} sequence${state.sequences.size > 1 ? "s" : ""}`);
   if (state.tracks.size > 0) subtitleParts.push(`${state.tracks.size} tracks`);
   if (state.hasDynamicSim) subtitleParts.push("live XPBD");
   document.getElementById("scene-subtitle").textContent = subtitleParts.join(" · ") || "ready";
@@ -1500,8 +1606,13 @@ function exitShadowPass() {
 
 /** @type {any} */ (window).__v2s = {
   seek(t, opts = {}) {
+    if (opts.sequence !== undefined) {
+      state.activeSequenceId = opts.sequence;
+      if (opts.sequence) state.activeTrackId = null;
+    }
     if (opts.track !== undefined && opts.track !== state.activeTrackId) {
       state.activeTrackId = opts.track;
+      if (opts.track) state.activeSequenceId = null;
     }
     if (opts.reverse !== undefined) state.reverse = Boolean(opts.reverse);
     if (opts.labels !== undefined) state.showLabels = Boolean(opts.labels);
@@ -1513,6 +1624,7 @@ function exitShadowPass() {
   enterShadowPass,
   exitShadowPass,
   setTrack: setActiveTrack,
+  setSequence: setActiveSequence,
   getDuration() {
     return state.duration;
   },
@@ -1529,6 +1641,8 @@ function exitShadowPass() {
       missingParts,
       jointsInScene: Array.from(state.jointNodes.keys()),
       trackIds: Array.from(state.tracks.keys()),
+      sequenceIds: Array.from(state.sequences.keys()),
+      activeSequenceId: state.activeSequenceId,
       duration: state.duration,
       hasDynamicSim: state.hasDynamicSim,
       time: state.time,

@@ -13,7 +13,7 @@ from .model import (
 )
 from .report import render_channel_check, summarize_search, validate_measured_states
 from .search import SearchResult, StateSpaceSearch
-from .tracks import concat_tracks, explode_track, path_to_track, reverse_track
+from .tracks import build_oneshot_sequence, concat_tracks, explode_track, path_to_track, reverse_track
 
 __all__ = [
     "BodySpec",
@@ -31,6 +31,7 @@ __all__ = [
     "StateCheck",
     "StateSpaceSearch",
     "Violation",
+    "build_oneshot_sequence",
     "concat_tracks",
     "explode_track",
     "path_to_track",
