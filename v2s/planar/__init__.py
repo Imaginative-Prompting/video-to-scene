@@ -22,6 +22,7 @@ from v2s.planar.depth import (
     estimate_layer_depth,
     homography_at_depth,
     pinhole_K,
+    project_point_between_depths,
     view_cos_angle,
 )
 from v2s.planar.frame import CanonicalFrame, FrameRegistration, PlanarRegistrar, rigid_edge_signal
@@ -76,6 +77,7 @@ __all__ = [
     "grid",
     "homography_at_depth",
     "pinhole_K",
+    "project_point_between_depths",
     "render_grid_overlay",
     "rigid_edge_signal",
     "state",
