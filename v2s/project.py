@@ -9,7 +9,7 @@ from pathlib import Path
 
 CAPTURE = "capture.json"
 MEDIA_KINDS = ("clip", "photo")
-CLIP_ROLES = ("walk", "running")      # walk: solved for cameras; running: the machine moving, registered into a walk
+CLIP_ROLES = ("walk", "running", "slomo")  # walk: solved; running: turning part; slomo: high-speed motion clip
 PHOTO_ROLES = ("photo", "heldout")    # heldout: kept out of everything but the scoring (stage 9)
 LENGTH_ROLES = ("scale", "check")
 LENGTH_KINDS = ("distance", "circle")
@@ -112,6 +112,13 @@ def validate_capture(cfg: dict) -> list[str]:
             band = m.get("band_m")
             if band is not None and not (isinstance(band, list) and len(band) == 2 and 0 <= band[0] < band[1]):
                 errs.append(f"{where}: band_m, if given, is [inner, outer] radius in metres")
+        if role == "slomo":
+            walks = [x.get("id") for x in media if x.get("kind") == "clip" and x.get("role", "walk") == "walk"]
+            if m.get("register_to") is not None and m.get("register_to") not in walks:
+                errs.append(f"{where}: a slomo clip's register_to must name a walk clip (one of {walks})")
+            flag_cfg = m.get("flag")
+            if flag_cfg is not None and not isinstance(flag_cfg, dict):
+                errs.append(f"{where}: flag must be an object (e.g. {{\"color\": \"orange\"}} or {{\"pick\": ...}})")
         ref = m.get("lens_reference")
         if ref is not None and not (isinstance(ref.get("focal_36mm_eq"), (int, float)) and ref["focal_36mm_eq"] > 0
                                     and isinstance(ref.get("sigma_mm"), (int, float)) and ref["sigma_mm"] > 0

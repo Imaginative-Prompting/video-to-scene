@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from v2s import __version__
+from v2s.motion.putt import add_cli_subparser as add_track_subparser
 from v2s.project import Project, ProjectError, read_json, sha256_file
 from v2s import stages as st
 
@@ -72,6 +73,7 @@ def main(argv=None) -> int:
     v = smsub.add_parser("verify", help="check a sample's media against its manifest")
     v.add_argument("sample")
     v.set_defaults(fn=cmd_sample_verify)
+    add_track_subparser(sub)
     args = ap.parse_args(argv)
     try:
         return args.fn(args)
