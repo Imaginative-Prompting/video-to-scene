@@ -56,9 +56,14 @@ A project is a folder with your media and a `capture.json` that lists them and t
     {"id": "tape-table", "role": "check", "kind": "distance", "length_m": 0.75, "sigma_m": 0.002,
      "source": "tape on the table", "points": {"a": {"40": [[1022, 990]], "55": [[870, 1031]]}, "b": {"40": [[1950, 1011]], "55": [[1795, 1064]]}}}
   ],
-  "up": {"method": "plane-region", "what": "the floor", "regions": [{"frame": 12, "polygon": [[0, 1500], [3840, 1500], [3840, 2160], [0, 2160]]}]}
+  "up": {"method": "plane-region", "what": "the floor", "regions": [{"frame": 12, "polygon": [[0, 1500], [3840, 1500], [3840, 2160], [0, 2160]]}]},
+  "notes": [{"id": "link", "said": "8 Dec", "text": "The two top pins are joined inside and always move together."}]
 }
 ```
+
+**Notes** are what you know that the video doesn't show, in your own words: how something hidden is joined, what a
+part is made of, which way it turns. They are an input like the footage: wherever one is used, the model and the QA
+report cite it as `notes:<id>`, so every fact says whether it was measured from the frames or taken from what you said.
 
 Each end of a length is picked on two or more frames, in pixels of the original video, keyed by frame number. One
 length sets the scale; the other is held out and only checked. How to film for it: [docs/capture-guide.md](docs/capture-guide.md).

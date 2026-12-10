@@ -190,6 +190,23 @@ def validate_capture(cfg: dict) -> list[str]:
         else:
             errs.append("up.method must be plane-region (a level surface outlined on frames) or horizon (points on "
                         "the far horizon)")
+    notes = cfg.get("notes", [])
+    if not isinstance(notes, list):
+        errs.append("notes must be a list of {id, text, said}: what the person filming says the video doesn't show")
+        notes = []
+    seen_ids = set()
+    for i, n in enumerate(notes):
+        where = f"notes[{i}]"
+        if not isinstance(n, dict) or not isinstance(n.get("id"), str) or not n["id"]:
+            errs.append(f"{where}: needs an id (facts that come from it cite it as notes:<id>)")
+            continue
+        if n["id"] in seen_ids:
+            errs.append(f"{where}: id {n['id']} is used twice")
+        seen_ids.add(n["id"])
+        if not isinstance(n.get("text"), str) or not n["text"].strip():
+            errs.append(f"{where}: needs the text, in the person's own words")
+        if "said" in n and not isinstance(n["said"], str):
+            errs.append(f"{where}: said is when it was said, as text")
     return errs
 
 
@@ -211,6 +228,18 @@ class Project:
     @property
     def id(self) -> str:
         return self.config["id"]
+
+    def notes(self) -> dict[str, dict]:
+        """The person's notes, by id: what they say the video doesn't show. A fact taken from one is cited as
+        notes:<id> wherever it's used (the model, QA, the write-up), so every fact says whether it came from the
+        footage or from what they said."""
+        return {n["id"]: n for n in self.config.get("notes", [])}
+
+    def note(self, note_id: str) -> dict:
+        notes = self.notes()
+        if note_id not in notes:
+            raise ProjectError(f"no note {note_id!r} in {self.config_path} (has: {', '.join(notes) or 'none'})")
+        return notes[note_id]
 
     def media(self, kind: str | None = None) -> list[dict]:
         return [m for m in self.config["media"] if kind is None or m["kind"] == kind]

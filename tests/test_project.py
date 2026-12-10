@@ -62,3 +62,25 @@ def test_settings_must_map_stage_numbers(tmp_path):
     bad = dict(good, settings={"cameras": {"max_keyframes": 400}})
     assert not any("settings" in e for e in validate_capture(good))
     assert any("settings" in e for e in validate_capture(bad))
+
+
+def test_notes_are_checked_and_cited_by_id(tmp_path):
+    import json as _json
+    from v2s.project import Project, ProjectError, validate_capture
+
+    base = {"version": 1, "id": "p", "title": "t", "media": [{"id": "c", "file": "c.mov", "kind": "clip"}],
+            "lengths": []}
+    ok = dict(base, notes=[{"id": "link", "text": "the top pins move together", "said": "9 Dec"}])
+    assert validate_capture(ok) == []
+    assert any("used twice" in e for e in validate_capture(dict(base, notes=[{"id": "a", "text": "x"}] * 2)))
+    assert any("needs the text" in e for e in validate_capture(dict(base, notes=[{"id": "a", "text": " "}])))
+    assert any("needs an id" in e for e in validate_capture(dict(base, notes=[{"text": "x"}])))
+    (tmp_path / "capture.json").write_text(_json.dumps(ok))
+    pr = Project(tmp_path)
+    assert pr.note("link")["text"] == "the top pins move together"
+    try:
+        pr.note("missing")
+    except ProjectError as e:
+        assert "has: link" in str(e)
+    else:
+        raise AssertionError("a missing note must raise")
