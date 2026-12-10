@@ -82,8 +82,8 @@
     },
     {
       "file": "model/sequence.json",
-      "bytes": 7378,
-      "sha256": "df002d0662ba23b355c1ea68ff53aa5ff51f67e92a1156accea53aec4336f5c3"
+      "bytes": 7691,
+      "sha256": "e721ed93b24c7ddfb44196a1cd44329862e06b314bb0487d0a3a34aa0c6015a7"
     },
     {
       "file": "model/search_result.json",

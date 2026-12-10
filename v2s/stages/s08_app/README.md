@@ -20,4 +20,5 @@ v2s serve <project> [--port 7441]
 - Zero console/page errors on load.
 - Every part in `parts.json` is present as `part:<id>` in the loaded scene.
 - Determinism: the same `t` yields byte-identical PNGs across `seek(t)` and a fresh `?t=<s>&capture=1` load.
+- Timed callouts: timing, anchor binding, and screen-space leader projection are verified deterministically on `samples/planar-maze-synthetic` (`sim/test/planarMazeSample.test.js`); live headless capture via `capture.mjs` requires a browser and remains a manual check.
 - A 10 s, 30 fps mp4 capture exists when capture is run.

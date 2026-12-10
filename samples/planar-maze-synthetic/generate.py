@@ -629,6 +629,18 @@ def generate_sample(sample_dir: Path, *, package_viewer_dir: Path | None = None)
         beats=(2.5, 5.0, 6.0, 2.5, 4.0),
     )
     seq["camera"]["loop"] = True
+    seq["annotations"] = [
+        {
+            "id": "check_latch_callout",
+            "text": "Check latch",
+            "subtext": "hidden in the assembled view",
+            "targets": ["check_latch"],
+            "screenPos": [0.64, 0.62],
+            "start": 4.2,
+            "end": 5.8,
+            "fade": 0.25,
+        }
+    ]
     seq_path = model_dir / "sequence.json"
     seq_path.write_text(json.dumps(seq, indent=2) + "\n")
 
