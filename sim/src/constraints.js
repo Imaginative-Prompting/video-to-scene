@@ -543,6 +543,96 @@ export function solveJointPosition(world, j, h) {
 }
 
 /**
+ * RATTLE velocity projection for rigid-body joints (enforces zero anchor relative velocity
+ * and zero relative angular velocity perpendicular to the hinge axis for revolute joints,
+ * or full angular lock + perpendicular velocity lock for prismatic joints), followed by
+ * any optional velocity drive.
+ * @param {any} world
+ * @param {any} j
+ * @param {number} h
+ */
+export function solveJointVelocity(world, j, h) {
+  const biA = j.bodyA;
+  const biB = j.bodyB;
+  if (j.compliance > 0) {
+    solveJointDriveVelocity(world, j, h);
+    return;
+  }
+
+  // World hinge/slide axis aA
+  if (biA >= 0) {
+    const q4 = 4 * biA;
+    quatRotate(world.bQuat[q4], world.bQuat[q4 + 1], world.bQuat[q4 + 2], world.bQuat[q4 + 3], j.axisA[0], j.axisA[1], j.axisA[2], _aA, 0);
+    quatRotate(world.bQuat[q4], world.bQuat[q4 + 1], world.bQuat[q4 + 2], world.bQuat[q4 + 3], j.anchorA[0], j.anchorA[1], j.anchorA[2], _rA, 0);
+  } else {
+    _aA[0] = j.axisA[0]; _aA[1] = j.axisA[1]; _aA[2] = j.axisA[2];
+    _rA[0] = 0; _rA[1] = 0; _rA[2] = 0;
+  }
+  const qB4 = 4 * biB;
+  quatRotate(world.bQuat[qB4], world.bQuat[qB4 + 1], world.bQuat[qB4 + 2], world.bQuat[qB4 + 3], j.anchorB[0], j.anchorB[1], j.anchorB[2], _rB, 0);
+
+  const applyVelPointImpulse = (nx, ny, nz, relV) => {
+    if (Math.abs(relV) < 1e-14) return;
+    let wA = 0;
+    if (biA >= 0 && world.bInvMass[biA] > 0) {
+      const q4 = 4 * biA, i3 = 3 * biA;
+      wA = bodyGenInvMass(world.bInvMass[biA], world.bQuat[q4], world.bQuat[q4 + 1], world.bQuat[q4 + 2], world.bQuat[q4 + 3], world.bInvInertia[i3], world.bInvInertia[i3 + 1], world.bInvInertia[i3 + 2], _rA[0], _rA[1], _rA[2], nx, ny, nz);
+    }
+    let wB = 0;
+    if (world.bInvMass[biB] > 0) {
+      const i3 = 3 * biB;
+      wB = bodyGenInvMass(world.bInvMass[biB], world.bQuat[qB4], world.bQuat[qB4 + 1], world.bQuat[qB4 + 2], world.bQuat[qB4 + 3], world.bInvInertia[i3], world.bInvInertia[i3 + 1], world.bInvInertia[i3 + 2], _rB[0], _rB[1], _rB[2], nx, ny, nz);
+    }
+    const W = wA + wB;
+    if (W === 0) return;
+    const jImp = -relV / W;
+    const Jx = jImp * nx, Jy = jImp * ny, Jz = jImp * nz;
+    if (wA > 0) {
+      const p3 = 3 * biA, q4 = 4 * biA;
+      world.bVel[p3] -= world.bInvMass[biA] * Jx;
+      world.bVel[p3 + 1] -= world.bInvMass[biA] * Jy;
+      world.bVel[p3 + 2] -= world.bInvMass[biA] * Jz;
+      const tx = _rA[1] * (-Jz) - _rA[2] * (-Jy), ty = _rA[2] * (-Jx) - _rA[0] * (-Jz), tz = _rA[0] * (-Jy) - _rA[1] * (-Jx);
+      invInertiaMulWorld(world.bQuat[q4], world.bQuat[q4 + 1], world.bQuat[q4 + 2], world.bQuat[q4 + 3], world.bInvInertia[p3], world.bInvInertia[p3 + 1], world.bInvInertia[p3 + 2], tx, ty, tz, _dTheta, 0);
+      world.bOmega[p3] += _dTheta[0]; world.bOmega[p3 + 1] += _dTheta[1]; world.bOmega[p3 + 2] += _dTheta[2];
+    }
+    if (wB > 0) {
+      const p3 = 3 * biB;
+      world.bVel[p3] += world.bInvMass[biB] * Jx;
+      world.bVel[p3 + 1] += world.bInvMass[biB] * Jy;
+      world.bVel[p3 + 2] += world.bInvMass[biB] * Jz;
+      const tx = _rB[1] * Jz - _rB[2] * Jy, ty = _rB[2] * Jx - _rB[0] * Jz, tz = _rB[0] * Jy - _rB[1] * Jx;
+      invInertiaMulWorld(world.bQuat[qB4], world.bQuat[qB4 + 1], world.bQuat[qB4 + 2], world.bQuat[qB4 + 3], world.bInvInertia[p3], world.bInvInertia[p3 + 1], world.bInvInertia[p3 + 2], tx, ty, tz, _dTheta, 0);
+      world.bOmega[p3] += _dTheta[0]; world.bOmega[p3 + 1] += _dTheta[1]; world.bOmega[p3 + 2] += _dTheta[2];
+    }
+  };
+
+  // Enforce zero relative velocity at anchor (all 3 axes for revolute, perpendicular 2 axes for prismatic)
+  for (let pass = 0; pass < 2; pass++) {
+    const pB3 = 3 * biB;
+    const vBx = world.bVel[pB3] + (world.bOmega[pB3 + 1] * _rB[2] - world.bOmega[pB3 + 2] * _rB[1]);
+    const vBy = world.bVel[pB3 + 1] + (world.bOmega[pB3 + 2] * _rB[0] - world.bOmega[pB3] * _rB[2]);
+    const vBz = world.bVel[pB3 + 2] + (world.bOmega[pB3] * _rB[1] - world.bOmega[pB3 + 1] * _rB[0]);
+    let vAx = 0, vAy = 0, vAz = 0;
+    if (biA >= 0) {
+      const pA3 = 3 * biA;
+      vAx = world.bVel[pA3] + (world.bOmega[pA3 + 1] * _rA[2] - world.bOmega[pA3 + 2] * _rA[1]);
+      vAy = world.bVel[pA3 + 1] + (world.bOmega[pA3 + 2] * _rA[0] - world.bOmega[pA3] * _rA[2]);
+      vAz = world.bVel[pA3 + 2] + (world.bOmega[pA3] * _rA[1] - world.bOmega[pA3 + 1] * _rA[0]);
+    }
+    let dvx = vBx - vAx, dvy = vBy - vAy, dvz = vBz - vAz;
+    if (j.kind === "prismatic") {
+      const along = dvx * _aA[0] + dvy * _aA[1] + dvz * _aA[2];
+      dvx -= along * _aA[0]; dvy -= along * _aA[1]; dvz -= along * _aA[2];
+    }
+    const mag = Math.hypot(dvx, dvy, dvz);
+    if (mag > 1e-13) applyVelPointImpulse(dvx / mag, dvy / mag, dvz / mag, mag);
+  }
+
+  solveJointDriveVelocity(world, j, h);
+}
+
+/**
  * Velocity-level drive for revolute (angular speed) and prismatic (linear speed) joints.
  * @param {any} world
  * @param {any} j

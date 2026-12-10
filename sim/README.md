@@ -34,6 +34,8 @@ node --test "sim/test/*.test.js"
 npm --prefix sim test
 ```
 
+A full 28-chain disc golf practice basket example (14 outer + 14 inner strands, 448 links, pole/collar/hub/band/tray/rim/floor colliders, 173 g 21.1 cm putter, and named fit parameters) is in `sim/examples/basket-demo.json`.
+
 ## `mechanism.json` version 2 format
 
 World coordinates are right-handed metres (pipeline default: `+Z` up, `gravity: [0, 0, -9.81]`). Quaternions are `[w, x, y, z]`.

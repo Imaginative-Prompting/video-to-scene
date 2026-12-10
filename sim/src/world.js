@@ -24,8 +24,8 @@ import {
   initJointFrames,
   solveAttachment,
   solveDistanceConstraint,
-  solveJointDriveVelocity,
   solveJointPosition,
+  solveJointVelocity,
   solveSpring,
 } from "./constraints.js";
 
@@ -200,6 +200,8 @@ export class World {
     // --- Static colliders ---
     /** @type {import("./colliders.js").StaticCollider[]} */
     this.colliders = [];
+    /** @type {Array<[number, number, number, number, number, number]>} */
+    this.colliderBounds = [];
     /** @type {Map<string, number>} */
     this.colliderById = new Map();
 
@@ -216,9 +218,9 @@ export class World {
     this.joints = [];
 
     // --- Contact scratch buffers (grown on demand, zero allocs in steady state) ---
-    // Rigid body vs static collider: stride 12:
-    //   [bi, colIdx, depth, nx, ny, nz, rx, ry, rz, lamN, vnPre, ...]
-    this._bcContacts = new Float64Array(12 * 64);
+    // Rigid body vs static collider: stride 15:
+    //   [bi, colIdx, lx, ly, lz, nx, ny, nz, surfRef, lamN, vnPre, accumJn, rx, ry, rz]
+    this._bcContacts = new Float64Array(15 * 64);
     this._nBcContacts = 0;
     this._rawBc = new Float64Array(7 * 32);
 
@@ -395,6 +397,7 @@ export class World {
     const col = normalizeCollider(spec, "default");
     const idx = this.colliders.length;
     this.colliders.push(col);
+    this.colliderBounds.push(computeColliderAABB(col));
     this.colliderById.set(col.id, idx);
     return idx;
   }
@@ -849,7 +852,7 @@ export class World {
     }
 
     for (let i = 0; i < this.joints.length; i++) {
-      solveJointDriveVelocity(this, this.joints[i], h);
+      solveJointVelocity(this, this.joints[i], h);
     }
   }
 
@@ -867,7 +870,14 @@ export class World {
       const bx = this.bPos[p3], by = this.bPos[p3 + 1], bz = this.bPos[p3 + 2];
       const qw = this.bQuat[q4], qx = this.bQuat[q4 + 1], qy = this.bQuat[q4 + 2], qz = this.bQuat[q4 + 3];
       const shape = this.bShape[bi];
+      const bRad = this.bBoundRad[bi];
       for (let ci = 0; ci < nc; ci++) {
+        const cb = this.colliderBounds[ci];
+        if (bx + bRad < cb[0] || bx - bRad > cb[3] ||
+            by + bRad < cb[1] || by - bRad > cb[4] ||
+            bz + bRad < cb[2] || bz - bRad > cb[5]) {
+          continue;
+        }
         const count = bodyVsCollider(shape, bx, by, bz, qw, qx, qy, qz, this.colliders[ci], this._rawBc, 0, 32);
         for (let k = 0; k < count; k++) {
           const ro = 7 * k;
@@ -875,31 +885,35 @@ export class World {
           const nx = this._rawBc[ro + 1], ny = this._rawBc[ro + 2], nz = this._rawBc[ro + 3];
           const px = this._rawBc[ro + 4], py = this._rawBc[ro + 5], pz = this._rawBc[ro + 6];
           const rx = px - bx, ry = py - by, rz = pz - bz;
+          // Store body-local contact point so multi-contact manifolds track body rotation across iterations
+          quatInvRotate(qw, qx, qy, qz, rx, ry, rz, _vec3a, 0);
           // Pre-solve relative normal velocity at contact point
           const vx = this.bPreVel[p3] + (this.bPreOmega[p3 + 1] * rz - this.bPreOmega[p3 + 2] * ry);
           const vy = this.bPreVel[p3 + 1] + (this.bPreOmega[p3 + 2] * rx - this.bPreOmega[p3] * rz);
           const vz = this.bPreVel[p3 + 2] + (this.bPreOmega[p3] * ry - this.bPreOmega[p3 + 1] * rx);
           const vnPre = vx * nx + vy * ny + vz * nz;
 
-          if ((this._nBcContacts + 1) * 12 > this._bcContacts.length) {
+          if ((this._nBcContacts + 1) * 15 > this._bcContacts.length) {
             const grown = new Float64Array(this._bcContacts.length * 2);
             grown.set(this._bcContacts);
             this._bcContacts = grown;
           }
-          const o = this._nBcContacts * 12;
+          const o = this._nBcContacts * 15;
           this._bcContacts[o] = bi;
           this._bcContacts[o + 1] = ci;
-          this._bcContacts[o + 2] = depth;
-          this._bcContacts[o + 3] = nx;
-          this._bcContacts[o + 4] = ny;
-          this._bcContacts[o + 5] = nz;
-          this._bcContacts[o + 6] = rx;
-          this._bcContacts[o + 7] = ry;
-          this._bcContacts[o + 8] = rz;
+          this._bcContacts[o + 2] = _vec3a[0];
+          this._bcContacts[o + 3] = _vec3a[1];
+          this._bcContacts[o + 4] = _vec3a[2];
+          this._bcContacts[o + 5] = nx;
+          this._bcContacts[o + 6] = ny;
+          this._bcContacts[o + 7] = nz;
+          this._bcContacts[o + 8] = px * nx + py * ny + pz * nz + depth;
           this._bcContacts[o + 9] = 0; // accumulated lambdaN
           this._bcContacts[o + 10] = vnPre;
-          // Store local contact point in body frame? Recompute depth directly on subsequent iterations using world point offset
-          this._bcContacts[o + 11] = px * nx + py * ny + pz * nz + depth; // surface plane reference along n
+          this._bcContacts[o + 11] = 0; // accumulated jn in velocity pass
+          this._bcContacts[o + 12] = rx;
+          this._bcContacts[o + 13] = ry;
+          this._bcContacts[o + 14] = rz;
           this._nBcContacts++;
         }
       }
@@ -910,20 +924,21 @@ export class World {
     const c = this._bcContacts;
     const bPos = this.bPos, bQuat = this.bQuat, bInvMass = this.bInvMass, bInvInertia = this.bInvInertia;
     for (let k = 0; k < this._nBcContacts; k++) {
-      const o = 12 * k;
+      const o = 15 * k;
       const bi = c[o];
       const p3 = 3 * bi, q4 = 4 * bi;
-      const nx = c[o + 3], ny = c[o + 4], nz = c[o + 5];
-      const rx = c[o + 6], ry = c[o + 7], rz = c[o + 8];
-      const surfRef = c[o + 11];
-      // Current signed distance along n from the surface reference
+      const qw = bQuat[q4], qx = bQuat[q4 + 1], qy = bQuat[q4 + 2], qz = bQuat[q4 + 3];
+      // Rotate local contact point by CURRENT body orientation
+      quatRotate(qw, qx, qy, qz, c[o + 2], c[o + 3], c[o + 4], _vec3b, 0);
+      const rx = _vec3b[0], ry = _vec3b[1], rz = _vec3b[2];
+      const nx = c[o + 5], ny = c[o + 6], nz = c[o + 7];
+      const surfRef = c[o + 8];
       const curProj = (bPos[p3] + rx) * nx + (bPos[p3 + 1] + ry) * ny + (bPos[p3 + 2] + rz) * nz;
       const depth = surfRef - curProj;
       if (!(depth > 0)) continue;
 
       const w = bodyGenInvMass(
-        bInvMass[bi],
-        bQuat[q4], bQuat[q4 + 1], bQuat[q4 + 2], bQuat[q4 + 3],
+        bInvMass[bi], qw, qx, qy, qz,
         bInvInertia[p3], bInvInertia[p3 + 1], bInvInertia[p3 + 2],
         rx, ry, rz, nx, ny, nz
       );
@@ -937,7 +952,7 @@ export class World {
       bPos[p3 + 2] += bInvMass[bi] * pz;
       const tx = ry * pz - rz * py, ty = rz * px - rx * pz, tz = rx * py - ry * px;
       invInertiaMulWorld(
-        bQuat[q4], bQuat[q4 + 1], bQuat[q4 + 2], bQuat[q4 + 3],
+        qw, qx, qy, qz,
         bInvInertia[p3], bInvInertia[p3 + 1], bInvInertia[p3 + 2],
         tx, ty, tz, _vec3a, 0
       );
@@ -953,55 +968,107 @@ export class World {
     const c = this._bcContacts;
     const bVel = this.bVel, bOmega = this.bOmega, bQuat = this.bQuat;
     const bInvMass = this.bInvMass, bInvInertia = this.bInvInertia;
-    for (let k = 0; k < this._nBcContacts; k++) {
-      const o = 12 * k;
+    const nC = this._nBcContacts;
+    const invH = 1 / h;
+
+    // Refresh current world lever arms and reset accumulated velocity normal impulses
+    for (let k = 0; k < nC; k++) {
+      const o = 15 * k;
+      c[o + 11] = 0;
+      if (!(c[o + 9] > 0)) continue;
+      const bi = c[o], q4 = 4 * bi;
+      quatRotate(bQuat[q4], bQuat[q4 + 1], bQuat[q4 + 2], bQuat[q4 + 3], c[o + 2], c[o + 3], c[o + 4], _vec3b, 0);
+      c[o + 12] = _vec3b[0];
+      c[o + 13] = _vec3b[1];
+      c[o + 14] = _vec3b[2];
+    }
+
+    // Pass 1: Projected Gauss-Seidel normal velocity impulses across the contact manifold
+    const pgsIters = nC > 1 ? 6 : 1;
+    for (let it = 0; it < pgsIters; it++) {
+      for (let k = 0; k < nC; k++) {
+        const o = 15 * k;
+        const lamN = c[o + 9];
+        if (!(lamN > 0)) continue;
+        const bi = c[o], ci = c[o + 1];
+        const p3 = 3 * bi, q4 = 4 * bi;
+        const nx = c[o + 5], ny = c[o + 6], nz = c[o + 7];
+        const rx = c[o + 12], ry = c[o + 13], rz = c[o + 14];
+        const vnPre = c[o + 10];
+        const mat = this.materials.get(this.bMaterial[bi], this.colliders[ci].material);
+
+        const vx = bVel[p3] + (bOmega[p3 + 1] * rz - bOmega[p3 + 2] * ry);
+        const vy = bVel[p3 + 1] + (bOmega[p3 + 2] * rx - bOmega[p3] * rz);
+        const vz = bVel[p3 + 2] + (bOmega[p3] * ry - bOmega[p3 + 1] * rx);
+        const vn = vx * nx + vy * ny + vz * nz;
+
+        const wn = bodyGenInvMass(
+          bInvMass[bi],
+          bQuat[q4], bQuat[q4 + 1], bQuat[q4 + 2], bQuat[q4 + 3],
+          bInvInertia[p3], bInvInertia[p3 + 1], bInvInertia[p3 + 2],
+          rx, ry, rz, nx, ny, nz
+        );
+        if (wn === 0) continue;
+
+        const targetVn = -vnPre > bounceThresh ? -mat.restitution * vnPre : 0;
+        const dJn = (targetVn - vn) / wn;
+        const oldJn = c[o + 11];
+        const newJn = Math.max(-lamN * invH, oldJn + dJn);
+        const delta = newJn - oldJn;
+        if (Math.abs(delta) < 1e-15) continue;
+        c[o + 11] = newJn;
+
+        const Jx = delta * nx, Jy = delta * ny, Jz = delta * nz;
+        bVel[p3] += bInvMass[bi] * Jx;
+        bVel[p3 + 1] += bInvMass[bi] * Jy;
+        bVel[p3 + 2] += bInvMass[bi] * Jz;
+        const tx = ry * Jz - rz * Jy, ty = rz * Jx - rx * Jz, tz = rx * Jy - ry * Jx;
+        invInertiaMulWorld(
+          bQuat[q4], bQuat[q4 + 1], bQuat[q4 + 2], bQuat[q4 + 3],
+          bInvInertia[p3], bInvInertia[p3 + 1], bInvInertia[p3 + 2],
+          tx, ty, tz, _vec3a, 0
+        );
+        bOmega[p3] += _vec3a[0];
+        bOmega[p3 + 1] += _vec3a[1];
+        bOmega[p3 + 2] += _vec3a[2];
+      }
+    }
+
+    // Pass 2: Coulomb tangential friction bounded by mu * (lamN/h + accumJn)
+    for (let k = 0; k < nC; k++) {
+      const o = 15 * k;
       const lamN = c[o + 9];
       if (!(lamN > 0)) continue;
-      const bi = c[o];
-      const ci = c[o + 1];
-      const p3 = 3 * bi, q4 = 4 * bi;
-      const nx = c[o + 3], ny = c[o + 4], nz = c[o + 5];
-      const rx = c[o + 6], ry = c[o + 7], rz = c[o + 8];
-      const vnPre = c[o + 10];
+      const bi = c[o], ci = c[o + 1];
       const mat = this.materials.get(this.bMaterial[bi], this.colliders[ci].material);
+      if (!(mat.friction > 0)) continue;
+      const totalJn = lamN * invH + c[o + 11];
+      if (!(totalJn > 0)) continue;
+
+      const p3 = 3 * bi, q4 = 4 * bi;
+      const nx = c[o + 5], ny = c[o + 6], nz = c[o + 7];
+      const rx = c[o + 12], ry = c[o + 13], rz = c[o + 14];
 
       const vx = bVel[p3] + (bOmega[p3 + 1] * rz - bOmega[p3 + 2] * ry);
       const vy = bVel[p3 + 1] + (bOmega[p3 + 2] * rx - bOmega[p3] * rz);
       const vz = bVel[p3 + 2] + (bOmega[p3] * ry - bOmega[p3 + 1] * rx);
       const vn = vx * nx + vy * ny + vz * nz;
 
-      const wn = bodyGenInvMass(
+      let vtx = vx - vn * nx, vty = vy - vn * ny, vtz = vz - vn * nz;
+      const vt = Math.hypot(vtx, vty, vtz);
+      if (vt <= 1e-12) continue;
+      vtx /= vt; vty /= vt; vtz /= vt;
+
+      const wt = bodyGenInvMass(
         bInvMass[bi],
         bQuat[q4], bQuat[q4 + 1], bQuat[q4 + 2], bQuat[q4 + 3],
         bInvInertia[p3], bInvInertia[p3 + 1], bInvInertia[p3 + 2],
-        rx, ry, rz, nx, ny, nz
+        rx, ry, rz, vtx, vty, vtz
       );
-      if (wn === 0) continue;
+      if (wt === 0) continue;
+      const jt = Math.min(vt / wt, mat.friction * totalJn);
+      const Jx = -jt * vtx, Jy = -jt * vty, Jz = -jt * vtz;
 
-      const targetVn = -vnPre > bounceThresh ? -mat.restitution * vnPre : 0;
-      const jn = (targetVn - vn) / wn;
-
-      // Tangential friction
-      let vtx = vx - vn * nx, vty = vy - vn * ny, vtz = vz - vn * nz;
-      const vt = Math.hypot(vtx, vty, vtz);
-      let jt = 0;
-      if (vt > 1e-12 && mat.friction > 0) {
-        vtx /= vt; vty /= vt; vtz /= vt;
-        const wt = bodyGenInvMass(
-          bInvMass[bi],
-          bQuat[q4], bQuat[q4 + 1], bQuat[q4 + 2], bQuat[q4 + 3],
-          bInvInertia[p3], bInvInertia[p3 + 1], bInvInertia[p3 + 2],
-          rx, ry, rz, vtx, vty, vtz
-        );
-        const totalJn = lamN / h + Math.max(0, jn);
-        jt = Math.min(vt / wt, mat.friction * totalJn);
-      } else {
-        vtx = 0; vty = 0; vtz = 0;
-      }
-
-      const Jx = jn * nx - jt * vtx;
-      const Jy = jn * ny - jt * vty;
-      const Jz = jn * nz - jt * vtz;
       bVel[p3] += bInvMass[bi] * Jx;
       bVel[p3 + 1] += bInvMass[bi] * Jy;
       bVel[p3 + 2] += bInvMass[bi] * Jz;
@@ -1371,19 +1438,49 @@ export class World {
   _projectParticlesAndStrandsVsColliders(record) {
     const pPos = this.pPos, pInvMass = this.pInvMass, pPreVel = this.pPreVel;
     const nc = this.colliders.length;
+    const cBounds = this.colliderBounds;
 
-    // Strand links as capsules
+    // Strand links as capsules (with per-strand and per-link AABB culling)
     for (let s = 0; s < this.strands.length; s++) {
       const st = this.strands[s];
       const r = st.linkRadius;
       const m = st.links;
-      for (let j = 0; j < m; j++) {
-        const a = st.offset + j;
-        const b = a + 1;
-        if (pInvMass[a] === 0 && pInvMass[b] === 0) continue;
-        for (let ci = 0; ci < nc; ci++) {
-          const col = this.colliders[ci];
-          if (!capsuleVsCollider(col, pPos[3 * a], pPos[3 * a + 1], pPos[3 * a + 2], pPos[3 * b], pPos[3 * b + 1], pPos[3 * b + 2], r, _colOut)) {
+      const o0 = st.offset;
+      // Compute strand AABB once
+      let sMinX = Infinity, sMinY = Infinity, sMinZ = Infinity;
+      let sMaxX = -Infinity, sMaxY = -Infinity, sMaxZ = -Infinity;
+      for (let j = 0; j < st.count; j++) {
+        const i3 = 3 * (o0 + j);
+        const x = pPos[i3], y = pPos[i3 + 1], z = pPos[i3 + 2];
+        if (x < sMinX) sMinX = x; if (x > sMaxX) sMaxX = x;
+        if (y < sMinY) sMinY = y; if (y > sMaxY) sMaxY = y;
+        if (z < sMinZ) sMinZ = z; if (z > sMaxZ) sMaxZ = z;
+      }
+      sMinX -= r; sMinY -= r; sMinZ -= r;
+      sMaxX += r; sMaxY += r; sMaxZ += r;
+
+      for (let ci = 0; ci < nc; ci++) {
+        const cb = cBounds[ci];
+        if (sMaxX < cb[0] || sMinX > cb[3] ||
+            sMaxY < cb[1] || sMinY > cb[4] ||
+            sMaxZ < cb[2] || sMinZ > cb[5]) {
+          continue;
+        }
+        const col = this.colliders[ci];
+        const cb0 = cb[0] - r, cb1 = cb[1] - r, cb2 = cb[2] - r;
+        const cb3 = cb[3] + r, cb4 = cb[4] + r, cb5 = cb[5] + r;
+        for (let j = 0; j < m; j++) {
+          const a = o0 + j;
+          const b = a + 1;
+          if (pInvMass[a] === 0 && pInvMass[b] === 0) continue;
+          const ax = pPos[3 * a], ay = pPos[3 * a + 1], az = pPos[3 * a + 2];
+          const bx = pPos[3 * b], by = pPos[3 * b + 1], bz = pPos[3 * b + 2];
+          if ((az < cb2 && bz < cb2) || (az > cb5 && bz > cb5) ||
+              (ax < cb0 && bx < cb0) || (ax > cb3 && bx > cb3) ||
+              (ay < cb1 && by < cb1) || (ay > cb4 && by > cb4)) {
+            continue;
+          }
+          if (!capsuleVsCollider(col, ax, ay, az, bx, by, bz, r, _colOut)) {
             continue;
           }
           const depth = _colOut[0];
@@ -1410,7 +1507,14 @@ export class World {
     for (let i = 0; i < this.numParticles; i++) {
       if (!this.pStandalone[i] || pInvMass[i] === 0) continue;
       const r = this.pRadius[i];
+      const px = pPos[3 * i], py = pPos[3 * i + 1], pz = pPos[3 * i + 2];
       for (let ci = 0; ci < nc; ci++) {
+        const cb = cBounds[ci];
+        if (px + r < cb[0] || px - r > cb[3] ||
+            py + r < cb[1] || py - r > cb[4] ||
+            pz + r < cb[2] || pz - r > cb[5]) {
+          continue;
+        }
         if (!sphereVsCollider(this.colliders[ci], pPos[3 * i], pPos[3 * i + 1], pPos[3 * i + 2], r, _colOut)) continue;
         const depth = _colOut[0];
         const nx = _colOut[1], ny = _colOut[2], nz = _colOut[3];
@@ -1608,4 +1712,69 @@ export class World {
     const st = this.strands[si];
     return this.pPos.slice(3 * st.offset, 3 * (st.offset + st.count));
   }
+}
+
+/**
+ * Compute conservative static axis-aligned bounding box [minX, minY, minZ, maxX, maxY, maxZ]
+ * for a static collider.
+ * @param {import("./colliders.js").StaticCollider} col
+ * @returns {[number, number, number, number, number, number]}
+ */
+function computeColliderAABB(col) {
+  if (col.kind === "plane") {
+    const [nx, ny, nz] = col.normal;
+    // Axis-aligned half-space planes get a tight bound along their normal axis
+    const eps = 1e-9;
+    let minX = -Infinity, minY = -Infinity, minZ = -Infinity;
+    let maxX = Infinity, maxY = Infinity, maxZ = Infinity;
+    if (Math.abs(nx) > 1 - eps && Math.abs(ny) < eps && Math.abs(nz) < eps) {
+      if (nx > 0) maxX = col.offset; else minX = -col.offset;
+    } else if (Math.abs(ny) > 1 - eps && Math.abs(nx) < eps && Math.abs(nz) < eps) {
+      if (ny > 0) maxY = col.offset; else minY = -col.offset;
+    } else if (Math.abs(nz) > 1 - eps && Math.abs(nx) < eps && Math.abs(ny) < eps) {
+      if (nz > 0) maxZ = col.offset; else minZ = -col.offset;
+    }
+    return [minX, minY, minZ, maxX, maxY, maxZ];
+  }
+  if (col.kind === "capsule") {
+    const r = col.radius;
+    return [
+      Math.min(col.a[0], col.b[0]) - r,
+      Math.min(col.a[1], col.b[1]) - r,
+      Math.min(col.a[2], col.b[2]) - r,
+      Math.max(col.a[0], col.b[0]) + r,
+      Math.max(col.a[1], col.b[1]) + r,
+      Math.max(col.a[2], col.b[2]) + r,
+    ];
+  }
+  if (col.kind === "cylinder") {
+    const r = Math.max(col.radiusBottom, col.radiusTop) + 0.5 * col.wallThickness;
+    const [ax, ay, az] = col.axis;
+    const ex = r * Math.sqrt(Math.max(0, 1 - ax * ax)) + 0.5 * col.wallThickness;
+    const ey = r * Math.sqrt(Math.max(0, 1 - ay * ay)) + 0.5 * col.wallThickness;
+    const ez = r * Math.sqrt(Math.max(0, 1 - az * az)) + 0.5 * col.wallThickness;
+    return [
+      Math.min(col.a[0], col.b[0]) - ex,
+      Math.min(col.a[1], col.b[1]) - ey,
+      Math.min(col.a[2], col.b[2]) - ez,
+      Math.max(col.a[0], col.b[0]) + ex,
+      Math.max(col.a[1], col.b[1]) + ey,
+      Math.max(col.a[2], col.b[2]) + ez,
+    ];
+  }
+  // Torus
+  const R = col.majorRadius;
+  const r = col.minorRadius;
+  const [ax, ay, az] = col.axis;
+  const ex = R * Math.sqrt(Math.max(0, 1 - ax * ax)) + r;
+  const ey = R * Math.sqrt(Math.max(0, 1 - ay * ay)) + r;
+  const ez = R * Math.sqrt(Math.max(0, 1 - az * az)) + r;
+  return [
+    col.center[0] - ex,
+    col.center[1] - ey,
+    col.center[2] - ez,
+    col.center[0] + ex,
+    col.center[1] + ey,
+    col.center[2] + ez,
+  ];
 }
