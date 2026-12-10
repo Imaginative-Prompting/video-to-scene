@@ -21,6 +21,7 @@ from v2s.planar.depth import (
     pinhole_K,
 )
 from v2s.planar.frame import CanonicalFrame, PlanarRegistrar
+from v2s.planar.grid import classify_orthogonal_grid, fit_orthogonal_grid
 from v2s.planar.state import (
     SlideSpec,
     SlotSpec,
@@ -435,3 +436,235 @@ def test_planar_puzzle_depth_states_and_maze_iou_1080p():
         union = int((((chk_cl.labels == code) | (gt_chk == code)) & seen_c).sum())
         iou = inter / max(union, 1)
         assert iou >= 0.95, f"check_layer {cname} IoU {iou:.4f} < 0.95 bar"
+
+
+def _make_orthogonal_grid_maze(
+    origin_x: float, origin_y: float, pitch_x: float, pitch_y: float,
+    cw_x: float, cw_y: float, n_rows: int, n_cols: int,
+    open_h: set[tuple[int, int]], open_v: set[tuple[int, int]],
+    x_bounds: tuple[float, float], y_bounds: tuple[float, float],
+    mm_per_px: float = 0.1,
+) -> tuple[np.ndarray, np.ndarray, tuple[float, float]]:
+    """Build an exact known orthogonal grid maze raster (1=WALL, 2=CHANNEL) at 0.1 mm/px."""
+    x0, x1 = x_bounds
+    y0, y1 = y_bounds
+    w = int(round((x1 - x0) / mm_per_px))
+    h = int(round((y1 - y0) / mm_per_px))
+    labels = np.full((h, w), WALL, dtype=np.uint8)
+    ww_x, ww_y = pitch_x - cw_x, pitch_y - cw_y
+
+    def carve(xa: float, xb: float, ya: float, yb: float) -> None:
+        c0 = max(0, int(round((xa - x0) / mm_per_px)))
+        c1 = min(w, int(round((xb - x0) / mm_per_px)))
+        r0 = max(0, int(round((y1 - yb) / mm_per_px)))
+        r1 = min(h, int(round((y1 - ya) / mm_per_px)))
+        labels[r0:r1, c0:c1] = CHANNEL
+
+    for r in range(n_rows):
+        yc = origin_y - r * pitch_y
+        for c in range(n_cols):
+            xc = origin_x + c * pitch_x
+            carve(xc - 0.5 * cw_x, xc + 0.5 * cw_x, yc - 0.5 * cw_y, yc + 0.5 * cw_y)
+    for r, c in open_h:
+        xc = origin_x + (c + 0.5) * pitch_x
+        yc = origin_y - r * pitch_y
+        carve(xc - 0.5 * ww_x, xc + 0.5 * ww_x, yc - 0.5 * cw_y, yc + 0.5 * cw_y)
+    for r, c in open_v:
+        xc = origin_x + c * pitch_x
+        yc = origin_y - (r + 0.5) * pitch_y
+        carve(xc - 0.5 * cw_x, xc + 0.5 * cw_x, yc - 0.5 * ww_y, yc + 0.5 * ww_y)
+
+    T_px = np.array([[1.0 / mm_per_px, 0.0, -x0 / mm_per_px],
+                     [0.0, -1.0 / mm_per_px, y1 / mm_per_px],
+                     [0.0, 0.0, 1.0]], dtype=np.float64)
+    return labels, T_px, (x0, y1)
+
+
+def _render_same_cream_recess_frame(
+    H_front: np.ndarray,
+    maze_left_gt, maze_right_gt, check_gt,
+    full_red_canon: np.ndarray, canon: CanonicalFrame,
+    y_left_mm: float, y_right_mm: float,
+    rng: np.random.Generator,
+    noise_sigma: float = 3.5,
+    blur_sigma: float = 0.5,
+) -> np.ndarray:
+    """Render a 3D layered frame where the check layer under the maze has the EXACT SAME cream albedo as the maze
+    top surface (`MAZE_WALL_BGR`), separated only by the 3.0 mm ply depth step, subtle recessed ambient occlusion
+    (0.87x) inside the trench, directional wall drop shadows (0.64x along left/top channel rims), and some black
+    cutouts in the check layer, plus a smooth lighting gradient across the lock."""
+    img = np.full((H_IMG, W_IMG, 3), 125.0, dtype=np.float32)
+
+    # 1. Stationary check layer at z = D_CHECK_TRUE (9.0 mm) with the EXACT SAME cream albedo as the maze top!
+    chk_lbl, chk_Tpx, _ = check_gt
+    # Mild recessed trench ambient occlusion (0.87x of MAZE_WALL_BGR) — deliberately bright enough that naive
+    # colour thresholding confuses cream-over-cream channels with raised walls!
+    recess_cream = MAZE_WALL_BGR * 0.87
+    chk_bgr = np.where((chk_lbl == WALL)[..., None], recess_cream, DARK_BG_BGR).astype(np.uint8)
+    H_chk = homography_at_depth(H_front, K_MAT, D_CHECK_TRUE) @ np.linalg.inv(chk_Tpx)
+    w_chk = cv2.warpPerspective(chk_bgr, H_chk, (W_IMG, H_IMG), flags=cv2.INTER_LINEAR)
+    m_chk = cv2.warpPerspective(np.full(chk_lbl.shape, 255, np.uint8), H_chk, (W_IMG, H_IMG),
+                                flags=cv2.INTER_NEAREST) > 127
+    img[m_chk] = w_chk[m_chk]
+
+    # 2. Directional wall drop shadows cast onto the recessed floor (shifted +1.0 mm right & -1.0 mm down in layer mm)
+    #    at z = D_CHECK_TRUE, then raised maze top surface at z = D_MAZE_TRUE!
+    H_mz_top = homography_at_depth(H_front, K_MAT, D_MAZE_TRUE)
+    H_mz_bot = homography_at_depth(H_front, K_MAT, D_CHECK_TRUE)
+    for (m_lbl, m_Tpx, _), dy in [(maze_left_gt, y_left_mm), (maze_right_gt, y_right_mm)]:
+        wall_mask = (m_lbl == WALL).astype(np.float32)
+        # Cast drop shadow on recessed floor (light from upper-left -> shadow shifts +1.1 mm in x, -1.1 mm in y).
+        T_shad = np.array([[1.0, 0.0, 1.1], [0.0, 1.0, dy - 1.1], [0.0, 0.0, 1.0]], dtype=np.float64)
+        shad_soft = cv2.GaussianBlur(wall_mask, (7, 7), 1.4)
+        H_sh = H_mz_bot @ T_shad @ np.linalg.inv(m_Tpx)
+        sh_img = cv2.warpPerspective(shad_soft, H_sh, (W_IMG, H_IMG), flags=cv2.INTER_LINEAR)
+        # Darken recessed floor where wall casts its drop shadow (down to 0.72x).
+        img *= (1.0 - 0.28 * sh_img[..., None])
+
+        # Raised top surface of the maze walls at z = D_MAZE_TRUE.
+        T_shift = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, dy], [0.0, 0.0, 1.0]], dtype=np.float64)
+        H_m = H_mz_top @ T_shift @ np.linalg.inv(m_Tpx)
+        wa_img = cv2.warpPerspective(wall_mask, H_m, (W_IMG, H_IMG), flags=cv2.INTER_LINEAR)
+        img = wa_img[..., None] * MAZE_WALL_BGR[None, None, :] + (1.0 - wa_img[..., None]) * img
+
+    # Smooth spatial lighting gradient across the scene (+/- 8% across image) to stress local top-surface fitting!
+    gy_grad = np.linspace(1.07, 0.93, H_IMG, dtype=np.float32)[:, None, None]
+    gx_grad = np.linspace(1.05, 0.95, W_IMG, dtype=np.float32)[None, :, None]
+    img *= gy_grad * gx_grad
+
+    # 3. Rigid red front frame + 5 rivets at z = 0.0 mm.
+    H_f_px = H_front @ canon.T_mm_from_px
+    red_a = cv2.warpPerspective(full_red_canon.astype(np.float32), H_f_px, (W_IMG, H_IMG), flags=cv2.INTER_LINEAR)
+    img = red_a[..., None] * FRAME_BGR[None, None, :] + (1.0 - red_a[..., None]) * img
+    th = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    for rx, ry in RIVETS.values():
+        pts_m = np.column_stack([rx + 4.3 * np.cos(th), ry + 4.3 * np.sin(th), np.ones(48)])
+        proj = (H_front @ pts_m.T).T
+        px = np.round(proj[:, :2] / proj[:, 2:3]).astype(np.int32)
+        cv2.fillPoly(img, [px], (205.0, 210.0, 215.0))
+        cv2.polylines(img, [px], True, (70.0, 72.0, 75.0), 2, cv2.LINE_AA)
+
+    if blur_sigma > 0:
+        img = cv2.GaussianBlur(img, (3, 3), blur_sigma)
+    if noise_sigma > 0:
+        tile = rng.normal(0.0, noise_sigma, (270, 480, 3)).astype(np.float32)
+        img = img + np.tile(tile, (4, 4, 1))
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
+def test_cream_under_cream_grid_and_parallax_1080p():
+    """Synthetic bar fixed before running:
+      - Check layer under maze channels has the EXACT SAME cream albedo as the maze top walls (only the 3.0 mm
+        depth step, drop shadows, rim edges, and partial black cutouts separate them).
+      - Orthogonal grid fit recovers pitch within 0.15 mm, channel width within 0.25 mm, edge fit RMS <= 0.25 mm.
+      - Grid-based top-surface + parallax classifier achieves IoU >= 0.98 where seen on BOTH halves (wall & channel)
+        and 100% seen cell/edge classification accuracy.
+    """
+    rng = np.random.default_rng(2027)
+    w_c = int(round((CANON_X[1] - CANON_X[0]) / CANON_MM_PX))
+    h_c = int(round((CANON_Y[1] - CANON_Y[0]) / CANON_MM_PX))
+    yy, xx = np.mgrid[0:h_c, 0:w_c]
+    x_mm = CANON_X[0] + xx * CANON_MM_PX
+    y_mm = CANON_Y[1] - yy * CANON_MM_PX
+    full_red, ecc_mask = _make_rigid_frame_mask(x_mm, y_mm)
+
+    # Known 4x7 orthogonal laser-cut maze on BOTH halves (pitch = 8.8 mm, channel = 5.0 mm, wall = 3.8 mm).
+    pitch, cw = 8.8, 5.0
+    n_rows, n_cols = 7, 4
+    open_h_l = {(0, 0), (0, 1), (0, 2), (1, 1), (2, 0), (2, 2), (3, 0), (3, 1), (4, 2), (5, 0), (5, 1), (6, 0), (6, 1), (6, 2)}
+    open_v_l = {(0, 0), (0, 3), (1, 0), (1, 2), (2, 1), (2, 3), (3, 2), (4, 0), (4, 1), (4, 3), (5, 0), (5, 2), (5, 3)}
+    open_h_r = {(0, 0), (0, 1), (1, 1), (1, 2), (2, 0), (2, 1), (3, 1), (3, 2), (4, 0), (4, 2), (5, 0), (5, 1), (6, 0), (6, 1), (6, 2)}
+    open_v_r = {(0, 0), (0, 2), (0, 3), (1, 0), (1, 3), (2, 2), (3, 0), (3, 1), (3, 3), (4, 1), (4, 3), (5, 0), (5, 2)}
+
+    gt_left = _make_orthogonal_grid_maze(-32.8, 46.0, pitch, pitch, cw, cw, n_rows, n_cols, open_h_l, open_v_l,
+                                         (-41.0, -1.0), (-36.0, 68.0), mm_per_px=0.1)
+    gt_right = _make_orthogonal_grid_maze(6.8, 46.0, pitch, pitch, cw, cw, n_rows, n_cols, open_h_r, open_v_r,
+                                          (1.0, 41.0), (-36.0, 68.0), mm_per_px=0.1)
+    # Check layer: MOSTLY uncut same-colour cream on the left half, mixed cream + black cutouts on the right half!
+    check_gt = _make_ground_truth_check((-42.0, 42.0), (-38.0, 58.0), mm_per_px=0.1)
+
+    canon_tmp = CanonicalFrame(np.zeros((h_c, w_c, 3), np.uint8), ecc_mask, CANON_MM_PX,
+                               (CANON_X[0], CANON_Y[1]), ref_width_mm=120.0, landmarks_mm=dict(RIVETS))
+    H_ref = _pose_H_img_from_mm(0.0, 0.0, 0.0, 0.0, 10.0, 300.0)
+    ref_img = _render_same_cream_recess_frame(H_ref, gt_left, gt_right, check_gt, full_red, canon_tmp,
+                                              0.0, 0.0, rng, noise_sigma=0.0, blur_sigma=0.0)
+    tpl_bgr = cv2.warpPerspective(ref_img, H_ref @ canon_tmp.T_mm_from_px, (w_c, h_c),
+                                  flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP)
+    canon = CanonicalFrame(tpl_bgr, ecc_mask, CANON_MM_PX, (CANON_X[0], CANON_Y[1]),
+                           ref_width_mm=120.0, landmarks_mm=dict(RIVETS))
+    registrar = PlanarRegistrar(canon, rigid_bgr=FRAME_BGR, ecc_scale=0.5, min_ecc_cc=0.75, max_edge_rms_px=2.0)
+
+    # Render 22 multi-angle + face-on frames sliding both halves so every grid cell is seen with parallax!
+    n_seq = 22
+    gt_yl = np.linspace(0.0, -20.0, n_seq)
+    gt_yr = np.linspace(-20.0, 0.0, n_seq)
+    seq_frames, regs = [], []
+    for k in range(n_seq):
+        # Mix dead-face-on frames (sharp edges) and tilted frames up to +/-18 deg (two-depth parallax!).
+        if k % 3 == 0:
+            yaw, pitch_a = float(rng.uniform(-18.0, 18.0)), float(rng.uniform(-16.0, 16.0))
+        else:
+            yaw, pitch_a = float(rng.uniform(-4.0, 4.0)), float(rng.uniform(-4.0, 4.0))
+        H_gt = _pose_H_img_from_mm(yaw, pitch_a, float(rng.uniform(-6, 6)),
+                                   float(rng.uniform(-8, 8)), float(rng.uniform(2, 16)), float(rng.uniform(270, 330)))
+        im = _render_same_cream_recess_frame(H_gt, gt_left, gt_right, check_gt, full_red, canon,
+                                             float(gt_yl[k]), float(gt_yr[k]), rng)
+        seq_frames.append((k, im))
+        reg = registrar.register(im, ordinal=k, time_s=k / 30.0,
+                                 init_H_img_from_tpl=regs[-1].H_img_from_tpl if (regs and regs[-1].ok) else None)
+        assert reg.ok, f"frame {k} failed registration: {reg.why}"
+        regs.append(reg)
+
+    k_red = max(3, int(round(1.4 / CANON_MM_PX)) | 1)
+    red_dil = cv2.dilate(full_red.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_red, k_red))) > 0
+
+    for mid, x_b, roi_b, gt_y, gt_pack, exp_h, exp_v in [
+        ("maze_left", (-41.0, -1.0), (-38.0, -4.0, -13.0, 52.0), gt_yl, gt_left, open_h_l, open_v_l),
+        ("maze_right", (1.0, 41.0), (4.0, 38.0, -13.0, 52.0), gt_yr, gt_right, open_h_r, open_v_r),
+    ]:
+        sh_list = [(0.0, float(v)) for v in gt_y]
+        vis_static = (~red_dil) & (x_mm >= x_b[0] + 0.5) & (x_mm <= x_b[1] - 0.5) & (y_mm >= -37.0) & (y_mm <= 55.0)
+        st_top = stitch_layer_raster(
+            mid, seq_frames, regs, sh_list, K_MAT, D_MAZE_TRUE,
+            x_bounds_mm=x_b, y_bounds_mm=(-36.0, 68.0), mm_per_px=0.1,
+            valid_mask_in_canonical=lambda _i, _b, _r, vm=vis_static: vm,
+            canonical=canon, min_view_cos=0.75, obliquity_power=10.0,
+        )
+        st_rec = stitch_layer_raster(
+            f"{mid}_rec", seq_frames, regs, sh_list, K_MAT, D_CHECK_TRUE,
+            x_bounds_mm=x_b, y_bounds_mm=(-36.0, 68.0), mm_per_px=0.1,
+            valid_mask_in_canonical=lambda _i, _b, _r, vm=vis_static: vm,
+            canonical=canon, min_view_cos=0.75, obliquity_power=2.0,
+        )
+        geom = fit_orthogonal_grid(st_top, roi_bounds_mm=roi_b, pitch_range_mm=(6.5, 11.5))
+        assert abs(geom.pitch_x_mm - pitch) <= 0.15, f"{mid} pitch_x={geom.pitch_x_mm:.3f} vs {pitch}"
+        assert abs(geom.pitch_y_mm - pitch) <= 0.15, f"{mid} pitch_y={geom.pitch_y_mm:.3f} vs {pitch}"
+        assert abs(geom.channel_width_x_mm - cw) <= 0.25, f"{mid} cw_x={geom.channel_width_x_mm:.3f} vs {cw}"
+        assert abs(geom.channel_width_y_mm - cw) <= 0.25, f"{mid} cw_y={geom.channel_width_y_mm:.3f} vs {cw}"
+        assert geom.edge_fit_rms_mm <= 0.25, f"{mid} edge_fit_rms={geom.edge_fit_rms_mm:.3f} mm"
+        assert (geom.n_rows, geom.n_cols) == (n_rows, n_cols), f"{mid} shape {(geom.n_rows, geom.n_cols)} != {(n_rows, n_cols)}"
+
+        gc = classify_orthogonal_grid(st_top, geom, stitched_recess=st_rec)
+        # Verify 100% accuracy on every seen cell and edge!
+        for e in gc.cells:
+            if e.state != "unseen":
+                assert e.state == "channel", f"{mid} cell {e.index} misclassified as {e.state} (lr={e.luma_ratio})"
+        for e in gc.h_edges:
+            if e.state != "unseen":
+                want = "channel" if e.index in exp_h else "wall"
+                assert e.state == want, f"{mid} h_edge {e.index}: got {e.state}, want {want} (lr={e.luma_ratio}, rim={e.rim_step_across}/{e.rim_step_along})"
+        for e in gc.v_edges:
+            if e.state != "unseen":
+                want = "channel" if e.index in exp_v else "wall"
+                assert e.state == want, f"{mid} v_edge {e.index}: got {e.state}, want {want} (lr={e.luma_ratio}, rim={e.rim_step_across}/{e.rim_step_along})"
+
+        # Verify pixel-level IoU >= 0.98 where seen on BOTH wall and channel!
+        gt_lbl = gt_pack[0]
+        pred_lbl = gc.classified_layer.labels
+        seen = pred_lbl != UNSEEN
+        assert seen.mean() > 0.65, f"{mid} seen share {seen.mean():.2f}"
+        for code, cname in [(WALL, "wall"), (CHANNEL, "channel")]:
+            inter = int(((pred_lbl == code) & (gt_lbl == code) & seen).sum())
+            union = int((((pred_lbl == code) | (gt_lbl == code)) & seen).sum())
+            iou = inter / max(union, 1)
+            assert iou >= 0.98, f"{mid} cream-under-cream {cname} IoU {iou:.4f} < 0.98 bar"
