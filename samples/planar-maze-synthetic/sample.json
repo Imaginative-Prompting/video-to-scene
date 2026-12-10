@@ -1,0 +1,94 @@
+{
+  "id": "planar-maze-synthetic",
+  "title": "Synthetic 3x5 Twin-Slider Planar Maze",
+  "get": "generated directly in-repo by python samples/planar-maze-synthetic/generate.py",
+  "license_assets": "CC-BY-4.0",
+  "license_code": "MIT",
+  "generator": "generate.py",
+  "grid": {
+    "rows": 5,
+    "cols": 3,
+    "pitch_mm": 10.0,
+    "channel_width_mm": 5.0
+  },
+  "shaft_radius_mm": 1.5,
+  "solve": {
+    "start_grid": [
+      2,
+      2,
+      0,
+      0
+    ],
+    "goal_grid": [
+      0,
+      0,
+      2,
+      2
+    ],
+    "moves": 12,
+    "reachable_states": 68,
+    "total_grid_states": 81
+  },
+  "parts_count": 13,
+  "all_watertight": true,
+  "explode_no_intersection": true,
+  "media": [
+    {
+      "file": "maps/maze_left_labels.png",
+      "bytes": 2678,
+      "sha256": "98c335f59b155654794bdbaf2aa32c55e277fc41c2dd08f604e38670d6aeb19c"
+    },
+    {
+      "file": "maps/maze_right_labels.png",
+      "bytes": 3013,
+      "sha256": "ed95ba6a8cc85f3b3a5f19955359530d664eeaf15edc8e646bfa42d2864d7337"
+    }
+  ],
+  "files": [
+    {
+      "file": "maps/maze_left_grid.json",
+      "bytes": 3729,
+      "sha256": "960276944871acf5a92240517912b45ca2f1125f8b38687749e50b65dfe8e97c"
+    },
+    {
+      "file": "maps/maze_right_grid.json",
+      "bytes": 3725,
+      "sha256": "b48239ca75ef469e02c9847678d09e1b36d6ba2cf14ab54465ae10dcffc916e4"
+    },
+    {
+      "file": "maps/maze_left_labels.png",
+      "bytes": 2678,
+      "sha256": "98c335f59b155654794bdbaf2aa32c55e277fc41c2dd08f604e38670d6aeb19c"
+    },
+    {
+      "file": "maps/maze_right_labels.png",
+      "bytes": 3013,
+      "sha256": "ed95ba6a8cc85f3b3a5f19955359530d664eeaf15edc8e646bfa42d2864d7337"
+    },
+    {
+      "file": "model/scene.glb",
+      "bytes": 145360,
+      "sha256": "59664569d28ccdb71d7113c368998421dc7de171a9bc70cfb3960aa02b82864e"
+    },
+    {
+      "file": "model/parts.json",
+      "bytes": 7217,
+      "sha256": "bbfbd8b241d263df27b2c88d65d33fa97bf67bd2c50c72841d45e50d38216b48"
+    },
+    {
+      "file": "model/mechanism.json",
+      "bytes": 14522,
+      "sha256": "fc0c763c1595f1d8bbbf4fe1f53f3eadd1f0c78ca4bf6df451a4465262f39c4b"
+    },
+    {
+      "file": "model/sequence.json",
+      "bytes": 7378,
+      "sha256": "df002d0662ba23b355c1ea68ff53aa5ff51f67e92a1156accea53aec4336f5c3"
+    },
+    {
+      "file": "model/search_result.json",
+      "bytes": 1681,
+      "sha256": "35f01fc4506269646d6df6365b7bc0d9014fb9965dc40c4f68148eb922b901bf"
+    }
+  ]
+}
