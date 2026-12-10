@@ -31,14 +31,16 @@ class Part:
     joint: str | None = None
     numbers: list[str] = field(default_factory=list)  # the dimension ids or picks it was built from
     how: str = ""                                     # one line: measured, fitted, counted, from records…
+    provenance: str = ""                              # "seen", "notes:<id>", or "inferred"
 
 
 @dataclass
 class Joint:
     id: str
-    kind: str          # "revolute"
+    kind: str          # "revolute" | "prismatic"
     point: np.ndarray  # a point on the axis (world)
-    axis: np.ndarray   # unit direction (world); positive rotation by the right-hand rule
+    axis: np.ndarray   # unit direction (world); positive rotation (revolute) or translation (prismatic)
+    limits: tuple[float, float] | None = None
     rpm: float | None = None
     rpm_source: str | None = None
     note: str = ""
@@ -52,19 +54,25 @@ class Model:
         self.dimensions: dict[str, dict] = {}
         self.notes: list[str] = []   # how the build went, for the report (e.g. a silhouette fit's before and after)
 
-    def revolute(self, jid: str, point, axis, note: str = "") -> Joint:
+    def revolute(self, jid: str, point, axis, note: str = "", limits: tuple[float, float] | None = None) -> Joint:
         a = np.asarray(axis, float)
-        j = Joint(jid, "revolute", np.asarray(point, float), a / np.linalg.norm(a), note=note)
+        j = Joint(jid, "revolute", np.asarray(point, float), a / np.linalg.norm(a), limits=limits, note=note)
+        self.joints[jid] = j
+        return j
+
+    def prismatic(self, jid: str, point, axis, limits: tuple[float, float] | None = None, note: str = "") -> Joint:
+        a = np.asarray(axis, float)
+        j = Joint(jid, "prismatic", np.asarray(point, float), a / np.linalg.norm(a), limits=limits, note=note)
         self.joints[jid] = j
         return j
 
     def add(self, pid: str, name: str, mesh: trimesh.Trimesh, *, how: str, numbers=(), color=None,
-            joint: str | None = None) -> Part:
+            joint: str | None = None, provenance: str = "") -> Part:
         if any(p.id == pid for p in self.parts):
             raise ValueError(f"part id {pid} used twice")
         if joint is not None and joint not in self.joints:
             raise ValueError(f"part {pid}: no joint {joint}")
-        p = Part(pid, name, mesh, color, joint, list(numbers), how)
+        p = Part(pid, name, mesh, color, joint, list(numbers), how, provenance=provenance)
         self.parts.append(p)
         return p
 
@@ -99,13 +107,17 @@ class Model:
         out.mkdir(parents=True, exist_ok=True)
         glb = out / "scene.glb"
         glb.write_bytes(self.scene().export(file_type="glb"))
-        parts = [dict(id=p.id, name=p.name, joint=p.joint, how=p.how, numbers=p.numbers,
+        parts = [dict(id=p.id, name=p.name, joint=p.joint, how=p.how,
+                      **({"provenance": p.provenance} if p.provenance else {}),
+                      numbers=p.numbers,
                       color=list(p.color) if p.color else None, triangles=int(len(p.mesh.faces)),
                       bounds_m=[[round(float(x), 4) for x in b] for b in p.mesh.bounds]) for p in self.parts]
         mech = dict(frame="glTF: metres, +Y up; world (+Z up) points map as (x, y, z) → (x, z, −y); *_world: "
                           "the pipeline's world (+Z up)",
                     joints=[dict(id=j.id, kind=j.kind, node=f"joint:{j.id}", point=to_gltf(j.point),
-                                 axis=to_gltf(j.axis), rpm=j.rpm, rpm_source=j.rpm_source, note=j.note,
+                                 axis=to_gltf(j.axis),
+                                 **({"limits": [round(float(j.limits[0]), 6), round(float(j.limits[1]), 6)]} if j.limits is not None else {}),
+                                 rpm=j.rpm, rpm_source=j.rpm_source, note=j.note,
                                  parts=[p.id for p in self.parts if p.joint == j.id],
                                  point_world=[round(float(x), 6) for x in j.point],
                                  axis_world=[round(float(x), 6) for x in j.axis], **self._reach(j))
