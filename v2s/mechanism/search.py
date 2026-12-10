@@ -115,7 +115,13 @@ class StateSpaceSearch:
         if self.connectivity != "orthogonal":
             return
 
-        q_base = mech.default_state()
+        q_base = np.array(
+            [
+                float(np.clip(mech.joints[jid].default, mech.joints[jid].limits[0], mech.joints[jid].limits[1]))
+                for jid in mech.dof_ids
+            ],
+            dtype=np.float64,
+        )
         for c_idx, (_, _, active_set, _) in enumerate(mech._checks):
             active = sorted(active_set)
             if len(active) == 1:

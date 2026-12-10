@@ -59,8 +59,8 @@ STAGES = [
           "joints, axes, tooth-count ratios, speeds measured from the video"),
     Stage(7, "scene", "Scene and environment", False,
           "ground, surroundings, water and sky"),
-    Stage(8, "app", "App and exporters", False,
-          "a phone-first three.js viewer; glTF and Blender exports"),
+    Stage(8, "app", "App and exporters", True,
+          "a studio three.js viewer (vendored three.js, tracks + live XPBD, deterministic 4K capture)"),
     Stage(9, "qa", "QA", True,
           "the model against what it never saw: check lengths, a part measured on the machine, held-out photos with "
           "the model drawn from their solved cameras"),

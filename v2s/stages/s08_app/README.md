@@ -1,15 +1,23 @@
-# Stage 8 · app and exporters — planned
+# Stage 8 · app and capture
 
-Not built yet: `v2s run` stops before it and says so. This is its contract.
+Self-contained three.js studio viewer and deterministic 4K capture.
 
-**Reads:** `scene.glb`, `mechanism.json`.
+**Reads:** stage 4's `scene.glb` and `parts.json`, stage 6's `mechanism.json` (v1 `rpm` joints or v2 `tracks` + dynamic XPBD simulation), optional `camera_path.json`, optional `points.ply`.
 
-**Will write:** a three.js (MIT) viewer that opens on a phone: a guided tour plus a free camera, tap a part for its name
-and numbers, an exploded view, the machine running; exports to glTF and Blender.
+**Writes:** `work/08-app/<id>/`: a self-contained static viewer (`index.html`, `style.css`, `app.js`, `cameraPath.js`, vendored `three.js` 0.187.0 MIT, `sim/src/`, `scene.glb`, `parts.json`, `mechanism.json`, `manifest.json`), served on **127.0.0.1 only** via:
 
-**How:** a small opening packet per view (about 2 MB), then the full scene; KTX2 textures, meshopt (MIT), Brotli; WebGPU
-with a WebGL fallback.
+```sh
+v2s serve <project> [--port 7441]
+```
 
-**Gate:** load time and frame time on a phone; no tour camera inside geometry; every part with geometry draws.
+**Playback & Capture:**
+- Plays named keyframed tracks deterministically (`solve`, reverse to locked, `explode`), constant-RPM joints (v1), and live XPBD physics (`strands`, rigid `bodies`, `disc`) from `sim/src/`.
+- Keyframed camera path (`camera_path.json`, or an auto-fitted calm studio orbit).
+- `?t=<s>&capture=1` renders the exact frame at time `t` with HUD hidden.
+- `v2s/stages/s08_app/capture.mjs` renders PNG frames at 3840×2160 (or custom resolution) through `quiet-browser.mjs` and encodes `capture.mp4` via `ffmpeg`.
 
-**A person:** the phone check.
+**Gate:**
+- Zero console/page errors on load.
+- Every part in `parts.json` is present as `part:<id>` in the loaded scene.
+- Determinism: the same `t` yields byte-identical PNGs across `seek(t)` and a fresh `?t=<s>&capture=1` load.
+- A 10 s, 30 fps mp4 capture exists when capture is run.
