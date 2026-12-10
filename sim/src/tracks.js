@@ -10,7 +10,7 @@ import { clamp } from "./math.js";
  * @typedef {{
  *   t: number,
  *   joints?: Record<string, number>,
- *   bodies?: Record<string, { pos?: [number, number, number], quat?: [number, number, number, number] }>
+ *   bodies?: Record<string, { pos?: [number, number, number], quat?: [number, number, number, number], scale?: [number, number, number] }>
  * }} TrackKeyframe
  *
  * @typedef {{
@@ -64,7 +64,7 @@ export function trackDuration(track) {
  * @param {TrackSpec} track
  * @param {number} t
  * @param {TrackPlayOptions} [opts]
- * @returns {{ t: number, joints: Record<string, number>, bodies: Record<string, { pos?: [number,number,number], quat?: [number,number,number,number] }> }}
+ * @returns {{ t: number, joints: Record<string, number>, bodies: Record<string, { pos?: [number,number,number], quat?: [number,number,number,number], scale?: [number,number,number] }> }}
  */
 export function evaluateTrack(track, t, opts = {}) {
   const kfs = track.keyframes;
@@ -129,7 +129,7 @@ export function evaluateTrack(track, t, opts = {}) {
     }
   }
 
-  /** @type {Record<string, { pos?: [number,number,number], quat?: [number,number,number,number] }>} */
+  /** @type {Record<string, { pos?: [number,number,number], quat?: [number,number,number,number], scale?: [number,number,number] }>} */
   const bodies = {};
   if (k0.bodies || k1.bodies) {
     const b0 = k0.bodies ?? {};
@@ -138,7 +138,7 @@ export function evaluateTrack(track, t, opts = {}) {
     for (const id of allIds) {
       const p0 = b0[id];
       const p1 = b1[id];
-      /** @type {{ pos?: [number,number,number], quat?: [number,number,number,number] }} */
+      /** @type {{ pos?: [number,number,number], quat?: [number,number,number,number], scale?: [number,number,number] }} */
       const entry = {};
       if (p0?.pos && p1?.pos) {
         entry.pos = [
@@ -186,7 +186,7 @@ function cloneKeyframe(kf, u) {
   if (kf.joints) {
     for (const [k, v] of Object.entries(kf.joints)) joints[k] = v;
   }
-  /** @type {Record<string, { pos?: [number,number,number], quat?: [number,number,number,number] }>} */
+  /** @type {Record<string, { pos?: [number,number,number], quat?: [number,number,number,number], scale?: [number,number,number] }>} */
   const bodies = {};
   if (kf.bodies) {
     for (const [k, v] of Object.entries(kf.bodies)) {
