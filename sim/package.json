@@ -1,0 +1,14 @@
+{
+  "name": "v2s-sim",
+  "version": "0.1.0",
+  "description": "Zero-dependency deterministic XPBD physics engine for video-to-scene (strands, rigid bodies, joints, springs, contacts)",
+  "type": "module",
+  "license": "MIT",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

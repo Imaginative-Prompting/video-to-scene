@@ -1,0 +1,874 @@
+{
+  "version": 2,
+  "frame": "world: metres, +Z up; PDGA 28-chain practice basket proportions (14 outer + 14 inner)",
+  "gravity": [
+    0,
+    0,
+    -9.81
+  ],
+  "step": 0.008333333333333333,
+  "substeps": 8,
+  "iterations": 2,
+  "materials": {
+    "chain": {
+      "friction": 0.3,
+      "restitution": 0
+    },
+    "disc": {
+      "friction": 0.22,
+      "restitution": 0.1
+    },
+    "steel": {
+      "friction": 0.25,
+      "restitution": 0.15
+    },
+    "floor": {
+      "friction": 0.45,
+      "restitution": 0.1
+    }
+  },
+  "materialPairs": [
+    {
+      "a": "disc",
+      "b": "chain",
+      "friction": 0.15,
+      "restitution": 0
+    },
+    {
+      "a": "chain",
+      "b": "chain",
+      "friction": 0.3,
+      "restitution": 0
+    },
+    {
+      "a": "disc",
+      "b": "steel",
+      "friction": 0.2,
+      "restitution": 0.15
+    }
+  ],
+  "colliders": [
+    {
+      "id": "floor",
+      "kind": "plane",
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "offset": 0,
+      "material": "floor"
+    },
+    {
+      "id": "pole",
+      "kind": "cylinder",
+      "a": [
+        0,
+        0,
+        0
+      ],
+      "b": [
+        0,
+        0,
+        1.436
+      ],
+      "radius": 0.024,
+      "caps": "top",
+      "side": "outside",
+      "material": "steel"
+    },
+    {
+      "id": "collar",
+      "kind": "cylinder",
+      "a": [
+        0,
+        0,
+        0.615
+      ],
+      "b": [
+        0,
+        0,
+        0.735
+      ],
+      "radius": 0.032,
+      "caps": "both",
+      "side": "outside",
+      "material": "steel"
+    },
+    {
+      "id": "hub",
+      "kind": "cylinder",
+      "a": [
+        0,
+        0,
+        1.31
+      ],
+      "b": [
+        0,
+        0,
+        1.39
+      ],
+      "radius": 0.036,
+      "caps": "both",
+      "side": "outside",
+      "material": "steel"
+    },
+    {
+      "id": "band",
+      "kind": "cylinder",
+      "a": [
+        0,
+        0,
+        1.335
+      ],
+      "b": [
+        0,
+        0,
+        1.44
+      ],
+      "radius": 0.302,
+      "caps": "none",
+      "side": "both",
+      "wallThickness": 0.003,
+      "material": "steel"
+    },
+    {
+      "id": "tray",
+      "kind": "cylinder",
+      "a": [
+        0,
+        0,
+        0.588
+      ],
+      "b": [
+        0,
+        0,
+        0.822
+      ],
+      "radiusBottom": 0.326,
+      "radiusTop": 0.3445,
+      "caps": "bottom",
+      "side": "both",
+      "wallThickness": 0.004,
+      "material": "steel"
+    },
+    {
+      "id": "rim",
+      "kind": "torus",
+      "center": [
+        0,
+        0,
+        0.822
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "majorRadius": 0.3445,
+      "minorRadius": 0.0045,
+      "material": "steel"
+    }
+  ],
+  "bodies": [
+    {
+      "id": "putter",
+      "shape": {
+        "kind": "disc",
+        "radius": 0.1055,
+        "height": 0.02,
+        "rimRadius": 0.01
+      },
+      "mass": 0.173,
+      "pos": [
+        -1.2,
+        0,
+        1.06
+      ],
+      "quat": [
+        1,
+        0,
+        0,
+        0
+      ],
+      "vel": [
+        6,
+        0,
+        0.45
+      ],
+      "omega": [
+        0,
+        0,
+        -40
+      ],
+      "linearDamping": 0,
+      "angularDamping": 0,
+      "material": "disc"
+    }
+  ],
+  "strands": [
+    {
+      "id": "outer_0",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.27,
+        0,
+        1.34
+      ],
+      "end": [
+        0.065,
+        0,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_1",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.243262,
+        0.117149,
+        1.34
+      ],
+      "end": [
+        0.058563,
+        0.028202,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_2",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.168342,
+        0.211095,
+        1.34
+      ],
+      "end": [
+        0.040527,
+        0.050819,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_3",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.060081,
+        0.263231,
+        1.34
+      ],
+      "end": [
+        0.014464,
+        0.06337,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_4",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.060081,
+        0.263231,
+        1.34
+      ],
+      "end": [
+        -0.014464,
+        0.06337,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_5",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.168342,
+        0.211095,
+        1.34
+      ],
+      "end": [
+        -0.040527,
+        0.050819,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_6",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.243262,
+        0.117149,
+        1.34
+      ],
+      "end": [
+        -0.058563,
+        0.028202,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_7",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.27,
+        0,
+        1.34
+      ],
+      "end": [
+        -0.065,
+        0,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_8",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.243262,
+        -0.117149,
+        1.34
+      ],
+      "end": [
+        -0.058563,
+        -0.028202,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_9",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.168342,
+        -0.211095,
+        1.34
+      ],
+      "end": [
+        -0.040527,
+        -0.050819,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_10",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.060081,
+        -0.263231,
+        1.34
+      ],
+      "end": [
+        -0.014464,
+        -0.06337,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_11",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.060081,
+        -0.263231,
+        1.34
+      ],
+      "end": [
+        0.014464,
+        -0.06337,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_12",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.168342,
+        -0.211095,
+        1.34
+      ],
+      "end": [
+        0.040527,
+        -0.050819,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "outer_13",
+      "links": 17,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.243262,
+        -0.117149,
+        1.34
+      ],
+      "end": [
+        0.058563,
+        -0.028202,
+        0.672
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_0",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.146239,
+        0.033378,
+        1.34
+      ],
+      "end": [
+        0.053621,
+        0.012239,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_1",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.117275,
+        0.093523,
+        1.34
+      ],
+      "end": [
+        0.043001,
+        0.034292,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_2",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.065083,
+        0.135145,
+        1.34
+      ],
+      "end": [
+        0.023864,
+        0.049553,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_3",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0,
+        0.15,
+        1.34
+      ],
+      "end": [
+        0,
+        0.055,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_4",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.065083,
+        0.135145,
+        1.34
+      ],
+      "end": [
+        -0.023864,
+        0.049553,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_5",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.117275,
+        0.093523,
+        1.34
+      ],
+      "end": [
+        -0.043001,
+        0.034292,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_6",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.146239,
+        0.033378,
+        1.34
+      ],
+      "end": [
+        -0.053621,
+        0.012239,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_7",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.146239,
+        -0.033378,
+        1.34
+      ],
+      "end": [
+        -0.053621,
+        -0.012239,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_8",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.117275,
+        -0.093523,
+        1.34
+      ],
+      "end": [
+        -0.043001,
+        -0.034292,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_9",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        -0.065083,
+        -0.135145,
+        1.34
+      ],
+      "end": [
+        -0.023864,
+        -0.049553,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_10",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0,
+        -0.15,
+        1.34
+      ],
+      "end": [
+        0,
+        -0.055,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_11",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.065083,
+        -0.135145,
+        1.34
+      ],
+      "end": [
+        0.023864,
+        -0.049553,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_12",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.117275,
+        -0.093523,
+        1.34
+      ],
+      "end": [
+        0.043001,
+        -0.034292,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    },
+    {
+      "id": "inner_13",
+      "links": 15,
+      "pitch": 0.042,
+      "linkMass": 0.017,
+      "linkRadius": 0.01,
+      "spacing": 0.014,
+      "start": [
+        0.146239,
+        -0.033378,
+        1.34
+      ],
+      "end": [
+        0.053621,
+        -0.012239,
+        0.718
+      ],
+      "mode": "pull",
+      "airDamping": 0.3,
+      "skipEndLinks": 2,
+      "material": "chain"
+    }
+  ],
+  "parameters": {
+    "chainAirDamping": {
+      "value": 0.3,
+      "min": 0,
+      "max": 5,
+      "targets": [
+        "strands.*.airDamping"
+      ],
+      "description": "Linear air damping on chain joints (1/s)"
+    },
+    "chainFriction": {
+      "value": 0.3,
+      "min": 0,
+      "max": 1.5,
+      "targets": [
+        "materialPairs[chain:chain].friction"
+      ],
+      "description": "Link-on-link Coulomb friction"
+    },
+    "discChainFriction": {
+      "value": 0.15,
+      "min": 0,
+      "max": 1.5,
+      "targets": [
+        "materialPairs[disc:chain].friction"
+      ],
+      "description": "Disc-on-link Coulomb friction"
+    },
+    "discChainRestitution": {
+      "value": 0,
+      "min": 0,
+      "max": 1,
+      "targets": [
+        "materialPairs[disc:chain].restitution"
+      ],
+      "description": "Disc-on-link normal restitution"
+    },
+    "chainSpacing": {
+      "value": 0.014,
+      "min": 0.004,
+      "max": 0.03,
+      "targets": [
+        "strands.*.spacing"
+      ],
+      "description": "Minimum centerline spacing between chain strands (m)"
+    }
+  }
+}
