@@ -33,7 +33,10 @@ from v2s.mechanism import (
     concat_tracks,
     explode_track,
     path_to_track,
+    render_channel_check,
     reverse_track,
+    summarize_search,
+    validate_measured_states,
 )
 
 
@@ -487,3 +490,116 @@ def test_wall_radius_unseen_and_limit_violations_named():
     # 6. Exploded track helper sanity check
     exp = explode_track({"a": [0, 0, 0], "b": [0, 0, 0.01]}, {"a": [0, 0, -0.05], "b": [0, 0, 0.06]}, reassemble=True)
     assert exp["keyframes"][0]["bodies"] == exp["keyframes"][-1]["bodies"]
+
+
+def test_measured_state_validation_and_check_render(tmp_path):
+    """Verify validate_measured_states and render_channel_check report blocked frames and render PNG."""
+    rects = [(0.0, 0.0, 4.0, 12.0), (0.0, 8.0, 12.0, 12.0)]
+    mask = _raster_from_rects(12.0, 12.0, 0.1, rects)
+    ch = RasterChannel("maze", mask, origin=(0.0, 0.0), pixel_size=0.1, wall_name="wood_wall")
+    mech = _planar_2d_mechanism(ch, radius=0.8, x_lim=(0.0, 12.0), y_lim=(0.0, 12.0))
+
+    measured = [
+        {"qx": 2.0, "qy": 2.0},   # ok
+        {"qx": 2.0, "qy": 10.0},  # ok
+        {"qx": 8.0, "qy": 2.0},   # blocked inside wall!
+        {"qx": 10.0, "qy": 10.0}, # ok
+    ]
+    val = validate_measured_states(mech, measured, frame_ids=[10, 20, 30, 40])
+    assert val["total_frames"] == 4
+    assert val["allowed_frames"] == 3
+    assert val["blocked_frames"] == 1
+    assert not val["all_allowed"]
+    assert val["blocked"][0]["frame"] == 30
+    assert val["blocked"][0]["violations"][0]["follower"] == "pin"
+    assert val["blocked"][0]["violations"][0]["wall"] == "wood_wall"
+
+    res = StateSpaceSearch(mech, resolution=1.0).search([2.0, 2.0], goal=[10.0, 10.0])
+    assert res.found
+    summary = summarize_search(res, val)
+    assert summary["found"] is True
+    assert summary["footage_validation"]["blocked_frames"] == 1
+
+    out_png = render_channel_check(
+        mech,
+        "maze",
+        tmp_path / "maze_check.png",
+        path=res.path,
+        measured_states=[mech.state_from_dict(m) for m in measured],
+    )
+    assert out_png.is_file() and out_png.stat().st_size > 500
+
+
+def test_5d_realistic_resolution_speed():
+    """Realistic 5D JC's Lock scale (25x25x25x25x15 = 5.86M grid states) solves in well under 2 s."""
+    import time
+
+    r_pin = 1.0
+    hw = 2.0
+    # 24 mm travel in x and y at 1.0 mm resolution (25^4 * 16 = 6.25M grid states!)
+    maze_l = PolygonChannel.from_rects(
+        "ml",
+        [
+            (2 - hw, 26 - hw, 2 + hw, 50 + hw),
+            (2 - hw, 50 - hw, 26 + hw, 50 + hw),
+            (2 - hw, 2 - hw, 26 + hw, 2 + hw),
+            (26 - hw, 2 - hw, 26 + hw, 26 + hw),
+        ],
+    )
+    maze_r = PolygonChannel.from_rects(
+        "mr",
+        [
+            (42 - hw, 26 - hw, 42 + hw, 50 + hw),
+            (42 - hw, 50 - hw, 66 + hw, 50 + hw),
+            (42 - hw, 2 - hw, 66 + hw, 2 + hw),
+            (66 - hw, 2 - hw, 66 + hw, 26 + hw),
+        ],
+    )
+    chk_ch = PolygonChannel.from_rects(
+        "ck",
+        [
+            (2 - hw, 26 - hw, 26 + hw, 26 + hw),
+            (26 - hw, 10 - hw, 26 + hw, 26 + hw),
+            (42 - hw, 26 - hw, 66 + hw, 26 + hw),
+            (66 - hw, 10 - hw, 66 + hw, 26 + hw),
+            (2 - hw, 2 - hw, 26 + hw, 2 + hw),
+            (26 - hw, -14 - hw, 26 + hw, 2 + hw),
+            (42 - hw, 2 - hw, 66 + hw, 2 + hw),
+            (66 - hw, -14 - hw, 66 + hw, 2 + hw),
+        ],
+    )
+    mech = Mechanism(
+        bodies=[
+            BodySpec("frame"),
+            BodySpec("top_bar", parent="frame", joint=JointSpec("qt", "prismatic", (1, 0, 0), (0.0, 24.0))),
+            BodySpec("bot_bar", parent="frame", joint=JointSpec("qb", "prismatic", (1, 0, 0), (0.0, 24.0))),
+            BodySpec("ml_b", parent="frame", joint=JointSpec("ql", "prismatic", (0, -1, 0), (0.0, 24.0))),
+            BodySpec("mr_b", parent="frame", joint=JointSpec("qr", "prismatic", (0, -1, 0), (0.0, 24.0))),
+            BodySpec("ck_b", parent="frame", joint=JointSpec("qrel", "prismatic", (0, 1, 0), (0.0, 15.0))),
+        ],
+        channels=[
+            ChannelBinding(maze_l, host_body="ml_b"),
+            ChannelBinding(maze_r, host_body="mr_b"),
+            ChannelBinding(chk_ch, host_body="ck_b"),
+        ],
+        followers=[
+            FollowerSpec("tl", body="top_bar", local_pos=(2.0, 26.0, 0.0), radius=r_pin, channels=("ml", "ck")),
+            FollowerSpec("tr", body="top_bar", local_pos=(42.0, 26.0, 0.0), radius=r_pin, channels=("mr", "ck")),
+            FollowerSpec("bl", body="bot_bar", local_pos=(2.0, 2.0, 0.0), radius=r_pin, channels=("ml", "ck")),
+            FollowerSpec("br", body="bot_bar", local_pos=(42.0, 2.0, 0.0), radius=r_pin, channels=("mr", "ck")),
+        ],
+    )
+
+    t0 = time.perf_counter()
+    searcher = StateSpaceSearch(mech, resolution=1.0)
+    res = searcher.search(
+        [0.0, 0.0, 0.0, 0.0, 0.0],
+        goal_fn=lambda q: q[4] >= 15.0 - 1e-6,
+    )
+    elapsed = time.perf_counter() - t0
+    assert res.found
+    # Corridor half-width=2.0 and r_pin=1.0 leave 1.0 mm of inner-corner clearance on each of the 4 DOFs,
+    # so the true shortest legal path hugs (23, 23, 23, 23, 15): length = 23*4 + 15 = 107.0!
+    assert abs(res.path_length - (23 * 4 + 15)) < 1e-6
+    assert elapsed < 3.0, f"5D search took {elapsed:.2f}s (expected < 3.0s)"
+

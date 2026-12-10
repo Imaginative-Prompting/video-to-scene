@@ -91,6 +91,155 @@ class StateSpaceSearch:
                 changed = tuple(d for d, o in enumerate(off) if o != 0)
                 self._offsets.append((off, changed))
 
+        self._checks_cache: dict[tuple[int, ...], tuple[int, ...]] = {}
+        for _, changed in self._offsets:
+            if changed not in self._checks_cache:
+                cset: set[int] = set()
+                for d in changed:
+                    cset.update(self.mechanism._checks_by_dof[d])
+                self._checks_cache[changed] = tuple(sorted(cset))
+
+        self._tables_1d: dict[int, tuple[int, np.ndarray, np.ndarray, np.ndarray]] = {}
+        self._tables_2d: dict[int, tuple[int, int, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
+        self._dof_valid: list[np.ndarray] = []
+        self._build_tables()
+
+    def _build_tables(self) -> None:
+        """Precompute exact vertex & orthogonal-edge validity tables for 1D and 2D constraints."""
+        mech = self.mechanism
+        shape = self.grid_shape
+        self._tables_1d.clear()
+        self._tables_2d.clear()
+        self._dof_valid = []
+
+        if self.connectivity != "orthogonal":
+            return
+
+        q_base = mech.default_state()
+        for c_idx, (_, _, active_set, _) in enumerate(mech._checks):
+            active = sorted(active_set)
+            if len(active) == 1:
+                d0 = active[0]
+                n0 = shape[d0]
+                ax0 = self.grid_axes[d0]
+                v_ok = np.zeros(n0, dtype=bool)
+                v_unseen = np.zeros(n0, dtype=bool)
+                e_ok = np.zeros(max(n0 - 1, 0), dtype=bool)
+                q = q_base.copy()
+                for i in range(n0):
+                    q[d0] = ax0[i]
+                    chk = mech.check_state(q, check_indices=(c_idx,))
+                    v_ok[i] = chk.allowed
+                    v_unseen[i] = bool(chk.in_unseen)
+                qa = q_base.copy()
+                qb = q_base.copy()
+                for i in range(n0 - 1):
+                    if v_ok[i] and v_ok[i + 1]:
+                        qa[d0] = ax0[i]
+                        qb[d0] = ax0[i + 1]
+                        e_ok[i] = mech.check_segment(qa, qb, check_indices=(c_idx,)).allowed
+                self._tables_1d[c_idx] = (d0, v_ok, e_ok, v_unseen)
+            elif len(active) == 2:
+                d0, d1 = active[0], active[1]
+                n0, n1 = shape[d0], shape[d1]
+                if n0 * n1 > 250_000:
+                    continue
+                ax0, ax1 = self.grid_axes[d0], self.grid_axes[d1]
+                v_ok = np.zeros((n0, n1), dtype=bool)
+                v_unseen = np.zeros((n0, n1), dtype=bool)
+                e0_ok = np.zeros((max(n0 - 1, 0), n1), dtype=bool)
+                e1_ok = np.zeros((n0, max(n1 - 1, 0)), dtype=bool)
+                q = q_base.copy()
+                for i0 in range(n0):
+                    q[d0] = ax0[i0]
+                    for i1 in range(n1):
+                        q[d1] = ax1[i1]
+                        chk = mech.check_state(q, check_indices=(c_idx,))
+                        v_ok[i0, i1] = chk.allowed
+                        v_unseen[i0, i1] = bool(chk.in_unseen)
+                qa = q_base.copy()
+                qb = q_base.copy()
+                for i0 in range(n0 - 1):
+                    qa[d0] = ax0[i0]
+                    qb[d0] = ax0[i0 + 1]
+                    for i1 in range(n1):
+                        if v_ok[i0, i1] and v_ok[i0 + 1, i1]:
+                            qa[d1] = ax1[i1]
+                            qb[d1] = ax1[i1]
+                            e0_ok[i0, i1] = mech.check_segment(qa, qb, check_indices=(c_idx,)).allowed
+                for i0 in range(n0):
+                    qa[d0] = ax0[i0]
+                    qb[d0] = ax0[i0]
+                    for i1 in range(n1 - 1):
+                        if v_ok[i0, i1] and v_ok[i0, i1 + 1]:
+                            qa[d1] = ax1[i1]
+                            qb[d1] = ax1[i1 + 1]
+                            e1_ok[i0, i1] = mech.check_segment(qa, qb, check_indices=(c_idx,)).allowed
+                self._tables_2d[c_idx] = (d0, d1, v_ok, e0_ok, e1_ok, v_unseen)
+
+        for d in range(mech.ndof):
+            ax = self.grid_axes[d]
+            ok = np.ones(len(ax), dtype=bool)
+            q = q_base.copy()
+            for i, val in enumerate(ax):
+                q[d] = val
+                jvals = mech.expand_joints(q)
+                for jid, j in mech.joints.items():
+                    if jvals[jid] < j.limits[0] - mech.tol or jvals[jid] > j.limits[1] + mech.tol:
+                        ok[i] = False
+                        break
+            self._dof_valid.append(ok)
+
+    def _edge_allowed_fast(
+        self,
+        idx: tuple[int, ...],
+        nxt: tuple[int, ...],
+        changed_dof: int,
+        c_indices: tuple[int, ...],
+    ) -> tuple[bool, bool]:
+        """Return (allowed, nxt_in_unseen) for an orthogonal step along `changed_dof`."""
+        if not self._dof_valid[changed_dof][nxt[changed_dof]]:
+            return False, False
+        in_unseen = False
+        fallback: list[int] | None = None
+        i_lo = idx[changed_dof] if idx[changed_dof] < nxt[changed_dof] else nxt[changed_dof]
+        for c_idx in c_indices:
+            t1 = self._tables_1d.get(c_idx)
+            if t1 is not None:
+                d0, _, e_ok, v_unseen = t1
+                if not e_ok[i_lo]:
+                    return False, False
+                if v_unseen[nxt[d0]]:
+                    in_unseen = True
+                continue
+            t2 = self._tables_2d.get(c_idx)
+            if t2 is not None:
+                d0, d1, _, e0_ok, e1_ok, v_unseen = t2
+                if changed_dof == d0:
+                    if not e0_ok[i_lo, idx[d1]]:
+                        return False, False
+                else:
+                    if not e1_ok[idx[d0], i_lo]:
+                        return False, False
+                if v_unseen[nxt[d0], nxt[d1]]:
+                    in_unseen = True
+                continue
+            if fallback is None:
+                fallback = [c_idx]
+            else:
+                fallback.append(c_idx)
+        if fallback is not None:
+            q_cur = self.coords_of(idx)
+            q_nxt = self.coords_of(nxt)
+            chk = self.mechanism.check_state(q_nxt, check_indices=fallback)
+            if not chk.allowed:
+                return False, False
+            if not self.mechanism.check_segment(q_cur, q_nxt, check_indices=fallback).allowed:
+                return False, False
+            if chk.in_unseen:
+                in_unseen = True
+        return True, in_unseen
+
     def coords_of(self, idx: tuple[int, ...]) -> np.ndarray:
         return np.array([self.grid_axes[d][idx[d]] for d in range(self.mechanism.ndof)], dtype=np.float64)
 
@@ -227,15 +376,7 @@ class StateSpaceSearch:
                 return 0.0
             return float(np.linalg.norm(goal_coords - q_cur))
 
-        # Precompute check-index subsets per changed-DOF tuple to avoid redundant checks
-        checks_cache: dict[tuple[int, ...], tuple[int, ...]] = {}
-        for _, changed in self._offsets:
-            if changed not in checks_cache:
-                cset: set[int] = set()
-                for d in changed:
-                    cset.update(self.mechanism._checks_by_dof[d])
-                checks_cache[changed] = tuple(sorted(cset))
-
+        use_fast_ortho = self.connectivity == "orthogonal"
         node_valid_cache: dict[tuple[int, ...], bool] = {start_idx: True}
         g_score: dict[tuple[int, ...], float] = {start_idx: 0.0}
         parent: dict[tuple[int, ...], tuple[int, ...] | None] = {start_idx: None}
@@ -287,28 +428,36 @@ class StateSpaceSearch:
                     continue
 
                 q_nxt = self.coords_of(nxt)
-                c_indices = checks_cache[changed]
+                c_indices = self._checks_cache[changed]
 
-                # Fast vertex check cached
-                ok_v = node_valid_cache.get(nxt)
-                if ok_v is None:
-                    chk = self.mechanism.check_state(q_nxt, check_indices=c_indices)
-                    ok_v = chk.allowed
-                    node_valid_cache[nxt] = ok_v
-                    if ok_v and chk.in_unseen:
-                        visited_unseen = True
-                if not ok_v:
-                    continue
-
-                # Step cost
-                step_cost = float(np.linalg.norm(q_nxt - q_cur))
+                # Step cost check BEFORE geometry check (saves work on already-better nodes)
+                step_cost = (
+                    abs(float(self.grid_axes[changed[0]][nxt[changed[0]]] - self.grid_axes[changed[0]][idx[changed[0]]]))
+                    if use_fast_ortho
+                    else float(np.linalg.norm(q_nxt - q_cur))
+                )
                 cand_g = cur_g + step_cost
                 if cand_g >= g_score.get(nxt, float("inf")) - 1e-12:
                     continue
 
-                # Continuous segment check (prevents tunneling through thin walls!)
-                if not self.mechanism.check_segment(q_cur, q_nxt, check_indices=c_indices).allowed:
-                    continue
+                if use_fast_ortho:
+                    ok_edge, edge_unseen = self._edge_allowed_fast(idx, nxt, changed[0], c_indices)
+                    if not ok_edge:
+                        continue
+                    if edge_unseen:
+                        visited_unseen = True
+                else:
+                    ok_v = node_valid_cache.get(nxt)
+                    if ok_v is None:
+                        chk = self.mechanism.check_state(q_nxt, check_indices=c_indices)
+                        ok_v = chk.allowed
+                        node_valid_cache[nxt] = ok_v
+                        if ok_v and chk.in_unseen:
+                            visited_unseen = True
+                    if not ok_v:
+                        continue
+                    if not self.mechanism.check_segment(q_cur, q_nxt, check_indices=c_indices).allowed:
+                        continue
 
                 g_score[nxt] = cand_g
                 parent[nxt] = idx
