@@ -217,16 +217,21 @@ def test_stage8_run_on_synthetic_project(tmp_path):
 
 
 def test_color_gate_ciede2000_reference_and_bar(tmp_path):
-    """Verify exact CIEDE2000 against Sharma-Wu-Dalal (2005) reference pairs and enforce ΔE2000 <= 10 bar."""
+    """Verify CIEDE2000 + LCh hue bar (ΔE <= 10, ΔH <= 5 deg), 2 px erosion, shadow mask, and <500 px rule."""
     import cv2
     from v2s.stages.s08_app.color_gate import (
         DEFAULT_MAX_DE2000,
+        DEFAULT_MAX_DH_DEG,
+        DEFAULT_MIN_PIXELS,
         delta_e_2000,
         delta_e_2000_lab,
+        delta_h_deg,
         evaluate_color_gate,
     )
 
     assert DEFAULT_MAX_DE2000 == 10.0
+    assert DEFAULT_MAX_DH_DEG == 5.0
+    assert DEFAULT_MIN_PIXELS == 500
 
     # Published Sharma, Wu, Dalal (2005) CIEDE2000 test pairs (exact to 4 decimal places)
     assert abs(delta_e_2000_lab((50.0, 2.6772, -79.7751), (50.0, 0.0, -82.7485)) - 2.0425) < 1e-4
@@ -234,39 +239,51 @@ def test_color_gate_ciede2000_reference_and_bar(tmp_path):
     assert abs(delta_e_2000_lab((50.0, 2.8361, -74.0200), (50.0, 0.0, -82.7485)) - 3.4412) < 1e-4
     assert abs(delta_e_2000_lab((50.0, -1.3802, -84.2814), (50.0, 0.0, -82.7485)) - 1.0000) < 1e-4
     assert delta_e_2000((111, 28, 24), (111, 28, 24)) == 0.0
-    # Dusty rose [168,102,98] vs deep maroon [111,28,24] MUST fail the <= 10 bar!
+    # Dusty rose fails ΔE bar; orange-red [131,18,7] fails ΔH hue bar!
     assert delta_e_2000((168, 102, 98), (111, 28, 24)) > DEFAULT_MAX_DE2000
+    assert delta_h_deg((131, 18, 7), (111, 28, 24)) > DEFAULT_MAX_DH_DEG
 
-    # Synthetic render + ID pass test: good maroon passes, dusty rose fails!
     parts_path = tmp_path / "parts.json"
     parts_path.write_text(json.dumps({
         "parts": [
             {"id": "front", "name": "Front", "color": [111, 28, 24], "material": "painted_wood"},
             {"id": "birch", "name": "Birch", "color": [209, 180, 150], "material": "birch_ply"},
+            {"id": "tiny", "name": "Tiny", "color": [3, 103, 91], "material": "painted_wood"},
         ]
     }))
-    id_img = np.zeros((40, 80, 3), dtype=np.uint8)
-    id_img[:, :40] = (255, 0, 1)  # BGR -> R=1 (front), G=0, B=255 (lit)
-    id_img[:, 40:] = (255, 0, 2)  # BGR -> R=2 (birch), G=0, B=255 (lit)
+    # 60x140 image: front (60x60 -> >500 px after 2px erode), birch (60x60), tiny (12x12 -> <500 px)
+    id_img = np.zeros((60, 140, 3), dtype=np.uint8)
+    id_img[:, 0:60] = (200, 0, 1)    # BGR -> R=1 (front), G=0, B=200 (N·L = 0.78)
+    id_img[:, 60:120] = (200, 0, 2)  # BGR -> R=2 (birch)
+    id_img[0:12, 120:132] = (200, 0, 3)  # tiny part
     id_path = tmp_path / "id.png"
     cv2.imwrite(str(id_path), id_img)
 
-    # Passing render (within bar)
-    ren_ok = np.zeros((40, 80, 3), dtype=np.uint8)
-    ren_ok[:, :40] = (26, 30, 114)    # BGR for RGB (114, 30, 26)
-    ren_ok[:, 40:] = (148, 178, 206)  # BGR for RGB (206, 178, 148)
+    # Shadow mask: bottom half of birch in cast shadow (value 0), top half lit (value 230)
+    sh_img = np.full((60, 140), 230, dtype=np.uint8)
+    sh_img[30:60, 60:120] = 0
+    sh_path = tmp_path / "shadow.png"
+    cv2.imwrite(str(sh_path), sh_img)
+
+    ren_ok = np.zeros((60, 140, 3), dtype=np.uint8)
+    ren_ok[:, 0:60] = (25, 29, 113)        # true maroon RGB (113, 29, 25)
+    ren_ok[0:30, 60:120] = (149, 179, 207) # lit birch RGB (207, 179, 149)
+    ren_ok[30:60, 60:120] = (40, 50, 60)   # dark cast-shadow birch -> MUST be excluded by shadow_png!
+    ren_ok[0:12, 120:132] = (100, 100, 100)  # tiny -> reported too_few_pixels, not fail
     ok_path = tmp_path / "ok.png"
     cv2.imwrite(str(ok_path), ren_ok)
-    rep_ok = evaluate_color_gate(ok_path, id_path, parts_path, ["front", "birch"])
+    rep_ok = evaluate_color_gate(ok_path, id_path, parts_path, ["front", "birch", "tiny"], shadow_png=sh_path)
     assert rep_ok["ok"] is True
     assert rep_ok["max_de2000_nonmetal"] <= DEFAULT_MAX_DE2000
+    assert rep_ok["max_dh_deg_nonmetal"] <= DEFAULT_MAX_DH_DEG
+    assert "tiny" in rep_ok["too_few_parts"]
 
-    # Failing render (dusty rose front -> must fail!)
-    ren_bad = ren_ok.copy()
-    ren_bad[:, :40] = (98, 102, 168)  # BGR for RGB (168, 102, 98)
-    bad_path = tmp_path / "bad.png"
-    cv2.imwrite(str(bad_path), ren_bad)
-    rep_bad = evaluate_color_gate(bad_path, id_path, parts_path, ["front", "birch"])
-    assert rep_bad["ok"] is False
-    assert rep_bad["failed_parts"] == ["front"]
+    # Orange-red front [131,18,7] MUST fail the ΔH <= 5.0° hue bar even when ΔE <= 10!
+    ren_orange = ren_ok.copy()
+    ren_orange[:, 0:60] = (7, 18, 131)  # BGR for RGB (131, 18, 7)
+    orange_path = tmp_path / "orange.png"
+    cv2.imwrite(str(orange_path), ren_orange)
+    rep_orange = evaluate_color_gate(orange_path, id_path, parts_path, ["front", "birch", "tiny"], shadow_png=sh_path)
+    assert rep_orange["ok"] is False
+    assert rep_orange["failed_parts"] == ["front"]
 

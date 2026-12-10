@@ -87,15 +87,15 @@ function periodicNoise2(x, y, px, py, seed) {
 const proceduralTexCache = new Map();
 
 /**
- * Deterministic subtle birch ply wood-grain CanvasTexture (sRGB, tileable, zero Math.random).
+ * Deterministic fine, low-contrast birch ply wood-grain CanvasTexture (512x512 sRGB, zero Math.random).
  * @param {[number,number,number]} rgb
  * @param {number} seed
  */
 function getBirchGrainTexture(rgb, seed) {
-  const key = `birch:${rgb[0]},${rgb[1]},${rgb[2]}:${seed & 7}`;
+  const key = `birch512:${rgb[0]},${rgb[1]},${rgb[2]}:${seed & 7}`;
   if (proceduralTexCache.has(key)) return proceduralTexCache.get(key);
 
-  const size = 256;
+  const size = 512;
   const c = document.createElement("canvas");
   c.width = size;
   c.height = size;
@@ -108,18 +108,61 @@ function getBirchGrainTexture(rgb, seed) {
     for (let x = 0; x < size; x++) {
       const u = x / size;
       const v = y / size;
-      const warp = periodicNoise2(u * 4, v * 4, 4, 4, s) * 0.45;
-      const rings = Math.sin((v * 14 + warp * 2.2) * Math.PI * 2) * 0.5 + 0.5;
-      const fine = periodicNoise2(u * 6, v * 48, 6, 48, s + 31);
-      const streak = periodicNoise2(u * 3, v * 20, 3, 20, s + 73);
-      const delta = (rings - 0.5) * 0.065 + (fine - 0.5) * 0.045 + (streak - 0.5) * 0.04;
-      const mulR = 1 + delta * 1.05;
+      // Fine elongated birch pores & subtle organic cathedrals (low contrast +-3.2%, no broad stripes)
+      const warp = periodicNoise2(u * 4, v * 8, 4, 8, s) * 0.18;
+      const fineFibers = periodicNoise2(u * 10, v * 96, 10, 96, s + 31) - 0.5;
+      const microPores = periodicNoise2(u * 24, v * 160, 24, 160, s + 59) - 0.5;
+      const softWave = Math.sin((v * 22 + warp * 2.5) * Math.PI * 2) * 0.5;
+      const broadMottle = periodicNoise2(u * 3, v * 6, 3, 6, s + 97) - 0.5;
+      const delta = fineFibers * 0.036 + microPores * 0.022 + softWave * 0.016 + broadMottle * 0.020;
+      const mulR = 1 + delta * 1.04;
       const mulG = 1 + delta * 1.0;
-      const mulB = 1 + delta * 0.88;
+      const mulB = 1 + delta * 0.90;
       const idx = (y * size + x) * 4;
       data[idx] = Math.max(0, Math.min(255, Math.round(rgb[0] * mulR)));
       data[idx + 1] = Math.max(0, Math.min(255, Math.round(rgb[1] * mulG)));
       data[idx + 2] = Math.max(0, Math.min(255, Math.round(rgb[2] * mulB)));
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  proceduralTexCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Deterministic opaque brushed stainless-steel CanvasTexture (fine lathe/brushed lines).
+ * @param {[number,number,number]} rgb
+ */
+function getBrushedSteelTexture(rgb) {
+  const key = `steel:${rgb[0]},${rgb[1]},${rgb[2]}`;
+  if (proceduralTexCache.has(key)) return proceduralTexCache.get(key);
+
+  const size = 256;
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext("2d");
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      // Subtle radial/brushed micro-striations so machined steel caps read solid & metallic, never glassy
+      const brush = periodicNoise2(u * 4, v * 96, 4, 96, 211) - 0.5;
+      const micro = periodicNoise2(u * 24, v * 24, 24, 24, 239) - 0.5;
+      const mul = 0.86 + brush * 0.08 + micro * 0.03;
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.max(0, Math.min(255, Math.round(rgb[0] * mul)));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(rgb[1] * mul)));
+      data[idx + 2] = Math.max(0, Math.min(255, Math.round(rgb[2] * mul)));
       data[idx + 3] = 255;
     }
   }
@@ -232,10 +275,12 @@ function buildPartMaterials(partInfo, fallbackColor) {
   let opacity = typeof partInfo?.opacity === "number" ? partInfo.opacity : 1.0;
 
   if (kind === "steel" || kind === "metal") {
-    roughness = 0.24;
-    metalness = 0.90;
-    envMapIntensity = 1.15;
+    roughness = 0.36;
+    metalness = 0.84;
+    envMapIntensity = 0.58;
     specularIntensity = 1.0;
+    map = getBrushedSteelTexture(rgb);
+    col.setRGB(1, 1, 1);
   } else if (kind === "matte_black") {
     roughness = 0.94;
     metalness = 0.0;
@@ -372,7 +417,7 @@ function configureMeshMaterialsAndUVs(mesh, faceMat, edgeMat, forceEdgeSplit) {
       const newPos = new Float32Array(totalV * 3);
       const newNrm = new Float32Array(totalV * 3);
       const newUv = new Float32Array(totalV * 2);
-      const grainScale = Math.max(maxHoriz * 0.85, 0.04);
+      const grainScale = Math.max(maxHoriz * 0.48, 0.03);
       const edgeScale = Math.max(sy, 0.002);
       let outV = 0;
 
@@ -417,7 +462,7 @@ function configureMeshMaterialsAndUVs(mesh, faceMat, edgeMat, forceEdgeSplit) {
   if (!geom.getAttribute("uv")) {
     const pos = geom.getAttribute("position");
     const uvs = new Float32Array(pos.count * 2);
-    const scale = Math.max(maxHoriz * 0.85, 0.04);
+    const scale = Math.max(maxHoriz * 0.48, 0.03);
     for (let i = 0; i < pos.count; i++) {
       uvs[i * 2] = (pos.getX(i) - bb.min.x) / scale;
       uvs[i * 2 + 1] = (pos.getZ(i) - bb.min.z) / scale;
@@ -473,26 +518,25 @@ function bakeDeterministicAO(groundY, modelRadius) {
         const downFactor = Math.max(0, Math.min(1, 0.65 - nW.y * 0.65));
         ao *= 1.0 - 0.34 * downFactor * Math.exp(-dyGround / groundDecay);
 
-        // 2. Inter-part / stacking gap occlusion (darkens gaps between stacked plies & overhangs)
+        // 2. Smooth inter-part stacking crevice AO (smoothly fades near AABB edges so flat faces never show boxy steps)
         let stackOcc = 0.0;
         for (const other of partBoxes) {
           if (other.pid === pid) continue;
           const ob = other.box;
-          if (
-            vW.x < ob.min.x - margin || vW.x > ob.max.x + margin ||
-            vW.z < ob.min.z - margin || vW.z > ob.max.z + margin
-          ) {
-            continue;
-          }
+          const dOutX = Math.max(ob.min.x - vW.x, vW.x - ob.max.x, 0);
+          const dOutZ = Math.max(ob.min.z - vW.z, vW.z - ob.max.z, 0);
+          const dOutXZ = Math.hypot(dOutX, dOutZ);
+          const xzWeight = Math.exp(-dOutXZ / Math.max(margin * 2.5, 0.002));
+          if (xzWeight < 0.02) continue;
           const gapAbove = ob.min.y - vW.y;
           if (gapAbove >= -0.001 && gapAbove < stackDecay * 4.0) {
-            const upWeight = 0.45 + 0.55 * Math.max(0, nW.y);
-            stackOcc = Math.max(stackOcc, 0.16 * upWeight * Math.exp(-Math.max(gapAbove, 0) / stackDecay));
+            const upWeight = 0.4 + 0.6 * Math.max(0, nW.y);
+            stackOcc = Math.max(stackOcc, 0.14 * xzWeight * upWeight * Math.exp(-Math.max(gapAbove, 0) / stackDecay));
           }
           const gapBelow = vW.y - ob.max.y;
           if (gapBelow >= -0.001 && gapBelow < stackDecay * 3.0) {
-            const dnWeight = 0.45 + 0.55 * Math.max(0, -nW.y);
-            stackOcc = Math.max(stackOcc, 0.14 * dnWeight * Math.exp(-Math.max(gapBelow, 0) / stackDecay));
+            const dnWeight = 0.4 + 0.6 * Math.max(0, -nW.y);
+            stackOcc = Math.max(stackOcc, 0.12 * xzWeight * dnWeight * Math.exp(-Math.max(gapBelow, 0) / stackDecay));
           }
         }
         ao *= 1.0 - stackOcc;
@@ -534,11 +578,12 @@ const renderer = new THREE.WebGLRenderer({
 renderer.setPixelRatio(isCapture ? 1 : Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-// Khronos PBR Neutral tone mapping preserves footage chroma & hue accurately (zero pastel shift on deep reds/teals)
-renderer.toneMapping = THREE.NeutralToneMapping;
-renderer.toneMappingExposure = 1.0;
+// AgX tone mapping with calibrated D65 studio lights & controlled environmentIntensity (preserves cool maroon hue without orange shift)
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMappingExposure = 0.98;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.VSMShadowMap;
+// PCFSoftShadowMap avoids VSM light-bleeding artifacts between closely stacked plies
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const STUDIO_BG = 0xebe7df;
 const scene = new THREE.Scene();
@@ -547,7 +592,7 @@ scene.background = new THREE.Color(STUDIO_BG);
 const pmrem = new THREE.PMREMGenerator(renderer);
 const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environment = envTex;
-scene.environmentIntensity = 0.25;
+scene.environmentIntensity = 0.18;
 pmrem.dispose();
 
 const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.002, 500);
@@ -555,39 +600,38 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 
-// Calibrated studio lighting (true ~1.00 diffuse irradiance on lit faces so footage sRGB colors match directly)
-const hemiLight = new THREE.HemisphereLight(0xfdfbf7, 0xe4dfd4, 1.08);
+// Neutral D65 studio lighting: wide softbox SpotLight key (gentle spatial falloff across flat faces) +
+// soft overhead stacking shadow + balanced hemisphere + fill + rim
+const hemiLight = new THREE.HemisphereLight(0xfcfcfc, 0xdddad4, 0.92);
 scene.add(hemiLight);
 
-const keyLight = new THREE.DirectionalLight(0xfffaf2, 1.96);
+const keyLight = new THREE.SpotLight(0xffffff, 2.6, 0, Math.PI / 3, 0.95, 1.15);
 keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(2048, 2048);
-keyLight.shadow.bias = -0.0002;
+keyLight.shadow.mapSize.set(4096, 4096);
+keyLight.shadow.bias = -0.00012;
 keyLight.shadow.normalBias = 0.0004;
-keyLight.shadow.radius = 5.0;
-keyLight.shadow.blurSamples = 16;
+keyLight.shadow.radius = 3.0;
 scene.add(keyLight);
 scene.add(keyLight.target);
 
-// Soft overhead softbox light: casts diffused grounding shadow directly underneath + dark shadows between stacked plies
-const overheadLight = new THREE.DirectionalLight(0xfaf8f2, 0.34);
+// Soft overhead softbox light: casts grounding shadow directly underneath + dark shadows between stacked plies
+const overheadLight = new THREE.DirectionalLight(0xfcfcfc, 0.34);
 overheadLight.castShadow = true;
-overheadLight.shadow.mapSize.set(1024, 1024);
-overheadLight.shadow.bias = -0.00025;
+overheadLight.shadow.mapSize.set(2048, 2048);
+overheadLight.shadow.bias = -0.00018;
 overheadLight.shadow.normalBias = 0.0004;
-overheadLight.shadow.radius = 8.0;
-overheadLight.shadow.blurSamples = 18;
+overheadLight.shadow.radius = 4.0;
 scene.add(overheadLight);
 scene.add(overheadLight.target);
 
-const fillLight = new THREE.DirectionalLight(0xf2f6fc, 0.96);
+const fillLight = new THREE.DirectionalLight(0xf4f7fc, 0.78);
 scene.add(fillLight);
 
-const rimLight = new THREE.DirectionalLight(0xffffff, 0.42);
+const rimLight = new THREE.DirectionalLight(0xffffff, 0.36);
 scene.add(rimLight);
 
-// Seamless cyclorama shadow catcher (exact background match everywhere outside soft contact shadow -> zero horizon line)
-const groundMat = new THREE.ShadowMaterial({ opacity: 0.38 });
+// Seamless cyclorama shadow catcher (exact background match everywhere outside contact shadow -> zero horizon line)
+const groundMat = new THREE.ShadowMaterial({ opacity: 0.36 });
 const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMat);
 groundMesh.rotation.x = -Math.PI / 2;
 groundMesh.receiveShadow = true;
@@ -958,22 +1002,23 @@ function fitStudioToScene() {
     bakeDeterministicAO(groundY, r);
   }
 
-  // Fit directional key + soft overhead shadow cameras tightly to active scene bounds
+  // Fit softbox SpotLight key (with gentle spatial falloff across wide flat faces) + overhead shadow camera
   const shadowSpan = r * 1.45;
   const scaledNormalBias = Math.max(r * 0.0022, 0.0001);
 
-  keyLight.position.set(sphere.center.x + r * 2.3, sphere.center.y + r * 3.2, sphere.center.z + r * 2.1);
+  const keyDist = r * 3.1;
+  keyLight.position.set(sphere.center.x + r * 1.95, sphere.center.y + r * 2.35, sphere.center.z + r * 1.55);
   keyLight.target.position.copy(sphere.center);
+  // Scale SpotLight intensity for distance^decay so lit-face irradiance stays scale-invariant across 5 cm locks and 1 m wheels
+  keyLight.intensity = 2.55 * Math.pow(keyDist, keyLight.decay);
+  keyLight.distance = r * 14;
   keyLight.shadow.normalBias = scaledNormalBias;
-  keyLight.shadow.camera.left = -shadowSpan;
-  keyLight.shadow.camera.right = shadowSpan;
-  keyLight.shadow.camera.top = shadowSpan;
-  keyLight.shadow.camera.bottom = -shadowSpan;
-  keyLight.shadow.camera.near = r * 0.3;
+  keyLight.shadow.camera.near = r * 0.4;
   keyLight.shadow.camera.far = r * 10;
+  keyLight.shadow.camera.fov = 58;
   keyLight.shadow.camera.updateProjectionMatrix();
 
-  overheadLight.position.set(sphere.center.x + r * 0.2, sphere.center.y + r * 3.8, sphere.center.z + r * 0.3);
+  overheadLight.position.set(sphere.center.x + r * 0.15, sphere.center.y + r * 3.8, sphere.center.z + r * 0.25);
   overheadLight.target.position.copy(sphere.center);
   overheadLight.shadow.normalBias = scaledNormalBias;
   overheadLight.shadow.camera.left = -shadowSpan;
@@ -1367,10 +1412,10 @@ function enterIdPass() {
           varying vec3 vWorldNormal;
           varying vec3 vLocalNormal;
           void main() {
-            float ndl = dot(normalize(vWorldNormal), normalize(uKeyDir));
+            float ndl = clamp(dot(normalize(vWorldNormal), normalize(uKeyDir)), 0.0, 1.0);
             float faceOk = (uExcludeSideEdges > 0.5) ? step(0.55, abs(normalize(vLocalNormal).y)) : 1.0;
-            float lit = step(0.25, ndl) * faceOk;
-            gl_FragColor = vec4(uIdColor.x, uIdColor.y, lit, 1.0);
+            float litByte = (ndl >= 0.25 && faceOk > 0.5) ? ndl : 0.0;
+            gl_FragColor = vec4(uIdColor.x, uIdColor.y, litByte, 1.0);
           }
         `,
         toneMapped: false,
@@ -1396,6 +1441,63 @@ function exitIdPass() {
   renderer.render(scene, camera);
 }
 
+let _shadowPassBackup = null;
+
+function enterShadowPass() {
+  if (_shadowPassBackup) return;
+  const savedMats = [];
+  const savedBg = scene.background;
+  const savedTm = renderer.toneMapping;
+  const savedExp = renderer.toneMappingExposure;
+  const savedEnv = scene.environment;
+  const savedGroundVis = groundMesh.visible;
+  const savedLights = [
+    [hemiLight, hemiLight.intensity],
+    [overheadLight, overheadLight.intensity],
+    [fillLight, fillLight.intensity],
+    [rimLight, rimLight.intensity],
+    [keyLight, keyLight.intensity],
+  ];
+
+  scene.background = new THREE.Color(0x000000);
+  scene.environment = null;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  groundMesh.visible = false;
+  hemiLight.intensity = 0;
+  overheadLight.intensity = 0;
+  fillLight.intensity = 0;
+  rimLight.intensity = 0;
+
+  // Calibrate keyLight to exact pi * d^decay so unshadowed white diffuse radiance equals N·L_key
+  const d = keyLight.position.distanceTo(keyLight.target.position);
+  keyLight.intensity = Math.PI * Math.pow(d, keyLight.decay);
+
+  const whiteMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  for (const entry of state.partNodes.values()) {
+    for (const m of entry.meshes) {
+      savedMats.push([m, m.material]);
+      m.material = whiteMat;
+    }
+  }
+  renderer.render(scene, camera);
+  _shadowPassBackup = { savedMats, savedBg, savedTm, savedExp, savedEnv, savedGroundVis, savedLights, whiteMat };
+}
+
+function exitShadowPass() {
+  if (!_shadowPassBackup) return;
+  for (const [m, mat] of _shadowPassBackup.savedMats) m.material = mat;
+  _shadowPassBackup.whiteMat.dispose();
+  scene.background = _shadowPassBackup.savedBg;
+  scene.environment = _shadowPassBackup.savedEnv;
+  renderer.toneMapping = _shadowPassBackup.savedTm;
+  renderer.toneMappingExposure = _shadowPassBackup.savedExp;
+  groundMesh.visible = _shadowPassBackup.savedGroundVis;
+  for (const [lt, val] of _shadowPassBackup.savedLights) lt.intensity = val;
+  _shadowPassBackup = null;
+  renderer.render(scene, camera);
+}
+
 /** @type {any} */ (window).__v2s = {
   seek(t, opts = {}) {
     if (opts.track !== undefined && opts.track !== state.activeTrackId) {
@@ -1408,6 +1510,8 @@ function exitIdPass() {
   },
   enterIdPass,
   exitIdPass,
+  enterShadowPass,
+  exitShadowPass,
   setTrack: setActiveTrack,
   getDuration() {
     return state.duration;
@@ -1428,7 +1532,7 @@ function exitIdPass() {
       duration: state.duration,
       hasDynamicSim: state.hasDynamicSim,
       time: state.time,
-      toneMapping: "Neutral",
+      toneMapping: "AgX",
       outputColorSpace: "srgb",
     };
   },
