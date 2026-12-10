@@ -255,6 +255,7 @@ export function validateScene(raw) {
     }
   }
 
+  const jointIds = new Set();
   if (raw.joints !== undefined) {
     if (!Array.isArray(raw.joints)) {
       err("joints", "must be an array");
@@ -262,6 +263,11 @@ export function validateScene(raw) {
       raw.joints.forEach((j, i) => {
         const base = `joints[${i}]`;
         if (!j || typeof j !== "object") { err(base, "must be an object"); return; }
+        if (j.id !== undefined) {
+          if (typeof j.id !== "string" || !j.id) err(`${base}.id`, "must be a non-empty string");
+          else if (jointIds.has(j.id)) err(`${base}.id`, `duplicate joint id "${j.id}"`);
+          else jointIds.add(j.id);
+        }
         if (j.kind !== "revolute" && j.kind !== "prismatic") {
           err(`${base}.kind`, `expected revolute | prismatic, got ${JSON.stringify(j.kind)}`);
         }
@@ -275,12 +281,73 @@ export function validateScene(raw) {
         if (j.anchorB !== undefined && !isVec3(j.anchorB)) err(`${base}.anchorB`, "must be a 3-number array");
         if (j.axisA !== undefined && !isVec3(j.axisA)) err(`${base}.axisA`, "must be a 3-number array");
         if (j.axisB !== undefined && !isVec3(j.axisB)) err(`${base}.axisB`, "must be a 3-number array");
+        if (j.kinematic !== undefined && typeof j.kinematic !== "boolean") err(`${base}.kinematic`, "must be a boolean");
         if (j.limits !== undefined && j.limits !== null) {
           if (!Array.isArray(j.limits) || j.limits.length !== 2 || !isNum(j.limits[0]) || !isNum(j.limits[1]) || j.limits[0] > j.limits[1]) {
             err(`${base}.limits`, "must be [min, max] with min <= max");
           }
         }
       });
+    }
+  }
+
+  const trackIds = new Set();
+  if (raw.tracks !== undefined) {
+    if (!Array.isArray(raw.tracks)) {
+      err("tracks", "must be an array");
+    } else {
+      raw.tracks.forEach((tr, i) => {
+        const base = `tracks[${i}]`;
+        if (!tr || typeof tr !== "object") { err(base, "must be an object"); return; }
+        if (typeof tr.id !== "string" || !tr.id) err(`${base}.id`, "must be a non-empty string");
+        else if (trackIds.has(tr.id)) err(`${base}.id`, `duplicate track id "${tr.id}"`);
+        else trackIds.add(tr.id);
+        if (tr.interpolation !== undefined && tr.interpolation !== "linear" && tr.interpolation !== "smoothstep") {
+          err(`${base}.interpolation`, 'must be "linear" or "smoothstep"');
+        }
+        if (tr.duration !== undefined && (!isNum(tr.duration) || tr.duration < 0)) {
+          err(`${base}.duration`, "must be a number >= 0");
+        }
+        if (!Array.isArray(tr.keyframes) || tr.keyframes.length === 0) {
+          err(`${base}.keyframes`, "must be a non-empty array");
+        } else {
+          let prevT = -Infinity;
+          tr.keyframes.forEach((kf, ki) => {
+            const kBase = `${base}.keyframes[${ki}]`;
+            if (!kf || typeof kf !== "object") { err(kBase, "must be an object"); return; }
+            if (!isNum(kf.t) || kf.t < 0) err(`${kBase}.t`, "must be a number >= 0");
+            else if (kf.t < prevT - 1e-12) err(`${kBase}.t`, `must be non-decreasing (${kf.t} < ${prevT})`);
+            else prevT = kf.t;
+            if (kf.joints !== undefined) {
+              if (typeof kf.joints !== "object" || Array.isArray(kf.joints) || kf.joints === null) {
+                err(`${kBase}.joints`, "must be an object mapping joint id to number");
+              } else {
+                for (const [jid, val] of Object.entries(kf.joints)) {
+                  if (!isNum(val)) err(`${kBase}.joints.${jid}`, "must be a finite number");
+                  if (jointIds.size > 0 && !jointIds.has(jid)) err(`${kBase}.joints.${jid}`, `unknown joint id "${jid}"`);
+                }
+              }
+            }
+            if (kf.bodies !== undefined) {
+              if (typeof kf.bodies !== "object" || Array.isArray(kf.bodies) || kf.bodies === null) {
+                err(`${kBase}.bodies`, "must be an object mapping body id to { pos?, quat? }");
+              } else {
+                for (const [bid, pose] of Object.entries(kf.bodies)) {
+                  if (bodyIds.size > 0 && !bodyIds.has(bid)) err(`${kBase}.bodies.${bid}`, `unknown body id "${bid}"`);
+                  if (!pose || typeof pose !== "object") { err(`${kBase}.bodies.${bid}`, "must be an object"); continue; }
+                  if (pose.pos !== undefined && !isVec3(pose.pos)) err(`${kBase}.bodies.${bid}.pos`, "must be a 3-number array");
+                  if (pose.quat !== undefined && !isQuat(pose.quat)) err(`${kBase}.bodies.${bid}.quat`, "must be a 4-number array");
+                }
+              }
+            }
+          });
+        }
+      });
+    }
+  }
+  if (raw.activeTrack !== undefined && raw.activeTrack !== null) {
+    if (typeof raw.activeTrack !== "string" || !trackIds.has(raw.activeTrack)) {
+      err("activeTrack", `unknown track id ${JSON.stringify(raw.activeTrack)}`);
     }
   }
 
@@ -507,6 +574,12 @@ export function loadScene(raw, paramOverrides) {
   }
   if (scene.joints) {
     for (const j of scene.joints) world.addJoint(j);
+  }
+  if (scene.tracks) {
+    for (const tr of scene.tracks) world.addTrack(tr);
+  }
+  if (scene.activeTrack) {
+    world.playTrack(scene.activeTrack);
   }
 
   return world;

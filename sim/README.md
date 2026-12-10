@@ -137,7 +137,9 @@ World coordinates are right-handed metres (pipeline default: `+Z` up, `gravity: 
 | `strands` | no | Chains/ropes: `{ id, links, pitch, linkMass, linkRadius?, spacing?, start, end?, mode?, compliance?, airDamping?, skipEndLinks?, selfCollision?, material?, positions? }`. `start`/`end` may be `[x, y, z]` (world-pinned), `{ kind: "world", point }`, `{ kind: "body", body, localPoint }`, `{ kind: "free", point? }`, or `null` (free end). `mode` is `"pull"` (default) or `"bilateral"`. |
 | `springs` | no | Compliant distance constraints: `{ id?, a, b, restLength, stiffness, damping?, mode? }`. Endpoints `a`, `b` are `{ kind: "world", point }`, `{ kind: "particle", particle }`, or `{ kind: "body", body, localPoint? }`. |
 | `attachments` | no | Particle attachments: `{ id?, particle, target, compliance? }`. |
-| `joints` | no | Rigid-body joints: `{ id?, kind: "revolute" \| "prismatic", bodyA?, bodyB, anchorA?, anchorB?, axisA?, axisB?, limits?, drive?, compliance? }`. `bodyA: null` attaches to the world. `drive` supports `{ speed, maxTorque? }` (or `{ rpm }`) for revolute and `{ speed, maxForce? }` for prismatic. |
+| `joints` | no | Rigid-body joints: `{ id?, kind: "revolute" \| "prismatic", bodyA?, bodyB, anchorA?, anchorB?, axisA?, axisB?, limits?, drive?, kinematic?, compliance? }`. `bodyA: null` attaches to the world. `drive` supports `{ speed, maxTorque? }` (or `{ rpm }`) for revolute and `{ speed, maxForce? }` for prismatic. Set `kinematic: true` for track-driven joints. |
+| `tracks` | no | Deterministic keyframed tracks for playback of kinematic joints and/or exploded-view body poses: `{ id, interpolation?: "linear" \| "smoothstep", duration?, keyframes: [{ t, joints?: { [id]: number }, bodies?: { [id]: { pos?, quat? } } }] }`. |
+| `activeTrack` | no | Optional track `id` to start playing automatically on `loadScene`. |
 | `colliders` | no | Mesh-free static colliders: `plane` (`normal`, `offset` or `point`), `capsule` (`a`, `b`, `radius`), `cylinder` (`a`/`b` or `center`/`axis`/`height`, `radius` or `radiusBottom`/`radiusTop`, `caps`: `"none" \| "bottom" \| "top" \| "both"`, `side`: `"outside" \| "inside" \| "both"`, optional `wallThickness`), `torus` (`center`, `axis`, `majorRadius`, `minorRadius`). |
 | `parameters` | no | Named fit parameters: `{ value, min?, max?, targets: string[], description? }`. Targets support dot paths, wildcards (`strands.*.airDamping`), id selectors (`bodies[disc].linearDamping`), and material pairs (`materialPairs[disc:chain].friction`). |
 
@@ -147,6 +149,8 @@ World coordinates are right-handed metres (pipeline default: `+Z` up, `gravity: 
 - `applyParameters(json, overrides)` → cloned JSON with parameters applied
 - `loadScene(json, overrides?)` → `World`
 - `world.step(nSteps?)` → advances deterministically by `nSteps * dt`
+- `world.setJointValue(jointId, value)` / `world.playTrack(trackId, { reverse?, speed?, loop? })` / `world.applyTrackAt(trackId, t, opts?)` → kinematic joint & track playback
+- `evaluateTrack(track, t, opts?)` / `reverseTrack(track, newId?)` / `trackDuration(track)` → pure track evaluation
 - `world.totalEnergy()` → `{ kinetic, potential, spring, total }`
 - `world.totalLinearMomentum()` → `[px, py, pz]`
 - `recordSimulation(world, { duration, fps, includeVelocities? })` → `Recording`

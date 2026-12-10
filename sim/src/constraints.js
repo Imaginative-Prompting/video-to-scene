@@ -413,20 +413,17 @@ export function initJointFrames(world, joint) {
     joint.refB = [...joint.refA];
   }
 
-  // For prismatic joints: record initial relative orientation qRel0 = qA^-1 * qB
-  if (joint.kind === "prismatic") {
-    const qaW = joint.bodyA >= 0 ? world.bQuat[4 * joint.bodyA] : 1;
-    const qaX = joint.bodyA >= 0 ? world.bQuat[4 * joint.bodyA + 1] : 0;
-    const qaY = joint.bodyA >= 0 ? world.bQuat[4 * joint.bodyA + 2] : 0;
-    const qaZ = joint.bodyA >= 0 ? world.bQuat[4 * joint.bodyA + 3] : 0;
-    const qbW = world.bQuat[4 * joint.bodyB];
-    const qbX = world.bQuat[4 * joint.bodyB + 1];
-    const qbY = world.bQuat[4 * joint.bodyB + 2];
-    const qbZ = world.bQuat[4 * joint.bodyB + 3];
-    // qRel0 = conj(qA) * qB
-    quatMul(qaW, -qaX, -qaY, -qaZ, qbW, qbX, qbY, qbZ, _qTmp, 0);
-    joint.qRel0 = [_qTmp[0], _qTmp[1], _qTmp[2], _qTmp[3]];
-  }
+  // Record initial relative orientation qRel0 = conj(qA) * qB for both revolute and prismatic joints
+  const qaW = joint.bodyA >= 0 ? world.bQuat[4 * joint.bodyA] : 1;
+  const qaX = joint.bodyA >= 0 ? world.bQuat[4 * joint.bodyA + 1] : 0;
+  const qaY = joint.bodyA >= 0 ? world.bQuat[4 * joint.bodyA + 2] : 0;
+  const qaZ = joint.bodyA >= 0 ? world.bQuat[4 * joint.bodyA + 3] : 0;
+  const qbW = world.bQuat[4 * joint.bodyB];
+  const qbX = world.bQuat[4 * joint.bodyB + 1];
+  const qbY = world.bQuat[4 * joint.bodyB + 2];
+  const qbZ = world.bQuat[4 * joint.bodyB + 3];
+  quatMul(qaW, -qaX, -qaY, -qaZ, qbW, qbX, qbY, qbZ, _qTmp, 0);
+  joint.qRel0 = [_qTmp[0], _qTmp[1], _qTmp[2], _qTmp[3]];
 }
 
 /**

@@ -13,10 +13,13 @@ import {
   closestSegments,
   invInertiaMulWorld,
   quatApplyWorldDelta,
+  quatFromAxisAngle,
   quatInvRotate,
+  quatMul,
   quatNormalizeInPlace,
   quatRotate,
 } from "./math.js";
+import { evaluateTrack } from "./tracks.js";
 import { bodyVsCapsule, normalizeShape, shapeBoundingRadius, shapeInertia } from "./shapes.js";
 import { bodyVsCollider, capsuleVsCollider, normalizeCollider, sphereVsCollider } from "./colliders.js";
 import { buildStrandPositions, projectStrandVelocities, solveStrandLinks, StrandBroadphase } from "./strands.js";
@@ -216,6 +219,14 @@ export class World {
     this._bodyParticleIgnore = new Set();
     /** @type {any[]} */
     this.joints = [];
+    /** @type {Map<string, number>} */
+    this.jointById = new Map();
+
+    // --- Keyframed tracks (kinematic joint & body playback) ---
+    /** @type {Map<string, import("./tracks.js").TrackSpec>} */
+    this.tracks = new Map();
+    /** @type {{ trackId: string, opts: import("./tracks.js").TrackPlayOptions } | null} */
+    this.activeTrack = null;
 
     // --- Contact scratch buffers (grown on demand, zero allocs in steady state) ---
     // Rigid body vs static collider: stride 15:
@@ -597,14 +608,138 @@ export class World {
       axisB: spec.axisB ? [...spec.axisB] : (spec.axisA ? [...spec.axisA] : [0, 0, 1]),
       limits: spec.limits ? [spec.limits[0], spec.limits[1]] : null,
       drive: spec.drive ? { ...spec.drive } : null,
+      kinematic: Boolean(spec.kinematic),
       compliance: spec.compliance ?? 0,
       refA: [1, 0, 0],
       refB: [1, 0, 0],
       qRel0: [1, 0, 0, 0],
     };
     initJointFrames(this, joint);
+    const idx = this.joints.length;
     this.joints.push(joint);
-    return this.joints.length - 1;
+    this.jointById.set(joint.id, idx);
+    return idx;
+  }
+
+  /**
+   * Register a keyframed track by its `id`.
+   * @param {import("./tracks.js").TrackSpec} track
+   */
+  addTrack(track) {
+    this.tracks.set(track.id, track);
+  }
+
+  /**
+   * Activate a registered keyframed track for deterministic playback during `step()`.
+   * Immediately applies the track pose at the current `this.time`.
+   * @param {string} trackId
+   * @param {import("./tracks.js").TrackPlayOptions} [opts]
+   */
+  playTrack(trackId, opts = {}) {
+    if (!this.tracks.has(trackId)) {
+      throw new Error(`Unknown track "${trackId}"`);
+    }
+    this.activeTrack = { trackId, opts: { ...opts } };
+    this.applyTrackAt(trackId, this.time, this.activeTrack.opts);
+  }
+
+  /** Stop active track playback. */
+  stopTrack() {
+    this.activeTrack = null;
+  }
+
+  /**
+   * Set the exact pose of a prismatic or revolute joint's child body (`bodyB`) relative to `bodyA`
+   * (or world if `bodyA === -1`) for joint coordinate `value` (metres for prismatic, radians for revolute).
+   * @param {string | number} jointRef
+   * @param {number} value
+   */
+  setJointValue(jointRef, value) {
+    const ji = typeof jointRef === "number" ? jointRef : this.jointById.get(jointRef);
+    if (ji === undefined) throw new Error(`Unknown joint "${jointRef}"`);
+    const j = this.joints[ji];
+    const biA = j.bodyA;
+    const biB = j.bodyB;
+
+    let pAx = 0, pAy = 0, pAz = 0;
+    let qaW = 1, qaX = 0, qaY = 0, qaZ = 0;
+    if (biA >= 0) {
+      const p3 = 3 * biA, q4 = 4 * biA;
+      pAx = this.bPos[p3]; pAy = this.bPos[p3 + 1]; pAz = this.bPos[p3 + 2];
+      qaW = this.bQuat[q4]; qaX = this.bQuat[q4 + 1]; qaY = this.bQuat[q4 + 2]; qaZ = this.bQuat[q4 + 3];
+    }
+
+    // World anchorA and world axis
+    quatRotate(qaW, qaX, qaY, qaZ, j.anchorA[0], j.anchorA[1], j.anchorA[2], _vec3a, 0);
+    const wAncX = pAx + _vec3a[0], wAncY = pAy + _vec3a[1], wAncZ = pAz + _vec3a[2];
+    quatRotate(qaW, qaX, qaY, qaZ, j.axisA[0], j.axisA[1], j.axisA[2], _vec3b, 0);
+    const wAx = _vec3b[0], wAy = _vec3b[1], wAz = _vec3b[2];
+
+    // Base orientation qBase = qA * qRel0
+    const qBase = new Float64Array(4);
+    quatMul(qaW, qaX, qaY, qaZ, j.qRel0[0], j.qRel0[1], j.qRel0[2], j.qRel0[3], qBase, 0);
+
+    const pB3 = 3 * biB, qB4 = 4 * biB;
+    if (j.kind === "prismatic") {
+      this.bQuat[qB4] = qBase[0]; this.bQuat[qB4 + 1] = qBase[1];
+      this.bQuat[qB4 + 2] = qBase[2]; this.bQuat[qB4 + 3] = qBase[3];
+      quatNormalizeInPlace(this.bQuat, qB4);
+      quatRotate(this.bQuat[qB4], this.bQuat[qB4 + 1], this.bQuat[qB4 + 2], this.bQuat[qB4 + 3], j.anchorB[0], j.anchorB[1], j.anchorB[2], _vec3c, 0);
+      this.bPos[pB3] = wAncX + value * wAx - _vec3c[0];
+      this.bPos[pB3 + 1] = wAncY + value * wAy - _vec3c[1];
+      this.bPos[pB3 + 2] = wAncZ + value * wAz - _vec3c[2];
+    } else {
+      const qRot = quatFromAxisAngle([wAx, wAy, wAz], value);
+      quatMul(qRot[0], qRot[1], qRot[2], qRot[3], qBase[0], qBase[1], qBase[2], qBase[3], this.bQuat, qB4);
+      quatNormalizeInPlace(this.bQuat, qB4);
+      quatRotate(this.bQuat[qB4], this.bQuat[qB4 + 1], this.bQuat[qB4 + 2], this.bQuat[qB4 + 3], j.anchorB[0], j.anchorB[1], j.anchorB[2], _vec3c, 0);
+      this.bPos[pB3] = wAncX - _vec3c[0];
+      this.bPos[pB3 + 1] = wAncY - _vec3c[1];
+      this.bPos[pB3 + 2] = wAncZ - _vec3c[2];
+    }
+  }
+
+  /**
+   * Evaluate `trackId` at time `t` and apply all joint values (in topological parent-before-child order)
+   * and body poses directly to the world.
+   * @param {string} trackId
+   * @param {number} t
+   * @param {import("./tracks.js").TrackPlayOptions} [opts]
+   */
+  applyTrackAt(trackId, t, opts = {}) {
+    const track = this.tracks.get(trackId);
+    if (!track) throw new Error(`Unknown track "${trackId}"`);
+    const sample = evaluateTrack(track, t, opts);
+
+    // Apply joint values in joint declaration order (or topological parent-before-child order)
+    if (sample.joints && Object.keys(sample.joints).length > 0) {
+      for (let ji = 0; ji < this.joints.length; ji++) {
+        const jid = this.joints[ji].id;
+        if (jid in sample.joints) {
+          this.setJointValue(ji, sample.joints[jid]);
+        }
+      }
+    }
+    if (sample.bodies) {
+      for (const [bid, pose] of Object.entries(sample.bodies)) {
+        const bi = this.bodyById.get(bid);
+        if (bi === undefined) continue;
+        const p3 = 3 * bi, q4 = 4 * bi;
+        if (pose.pos) {
+          this.bPos[p3] = pose.pos[0];
+          this.bPos[p3 + 1] = pose.pos[1];
+          this.bPos[p3 + 2] = pose.pos[2];
+        }
+        if (pose.quat) {
+          this.bQuat[q4] = pose.quat[0];
+          this.bQuat[q4 + 1] = pose.quat[1];
+          this.bQuat[q4 + 2] = pose.quat[2];
+          this.bQuat[q4 + 3] = pose.quat[3];
+          quatNormalizeInPlace(this.bQuat, q4);
+        }
+      }
+    }
+    return sample;
   }
 
   /**
@@ -614,8 +749,9 @@ export class World {
   step(nSteps = 1) {
     const h = this.dt / this.substeps;
     for (let s = 0; s < nSteps; s++) {
+      const stepBaseTime = this.stepCount * this.dt;
       for (let sub = 0; sub < this.substeps; sub++) {
-        this._substep(h);
+        this._substep(h, stepBaseTime + (sub + 1) * h);
       }
       this.stepCount++;
       this.time = this.stepCount * this.dt;
@@ -625,8 +761,9 @@ export class World {
   /**
    * One XPBD substep of duration `h`.
    * @param {number} h
+   * @param {number} [subEndTime]
    */
-  _substep(h) {
+  _substep(h, subEndTime = this.time + h) {
     const gx = this.gravity[0], gy = this.gravity[1], gz = this.gravity[2];
     const gMag = Math.hypot(gx, gy, gz);
     const bounceThresh = this.bounceThresholdOverride !== undefined ? this.bounceThresholdOverride : 2 * gMag * h;
@@ -722,6 +859,32 @@ export class World {
       quatApplyWorldDelta(bQuat, q4, _vec3b[0] * h, _vec3b[1] * h, _vec3b[2] * h);
     }
 
+    // Apply active keyframed track poses to kinematic joints/bodies at substep target time
+    if (this.activeTrack) {
+      this.applyTrackAt(this.activeTrack.trackId, subEndTime, this.activeTrack.opts);
+      const invHTrack = 1 / h;
+      for (let b = 0; b < nb; b++) {
+        if (bInvMass[b] !== 0) continue;
+        const p3 = 3 * b, q4 = 4 * b;
+        bVel[p3] = (bPos[p3] - bPrevPos[p3]) * invHTrack;
+        bVel[p3 + 1] = (bPos[p3 + 1] - bPrevPos[p3 + 1]) * invHTrack;
+        bVel[p3 + 2] = (bPos[p3 + 2] - bPrevPos[p3 + 2]) * invHTrack;
+        bPreVel[p3] = bVel[p3]; bPreVel[p3 + 1] = bVel[p3 + 1]; bPreVel[p3 + 2] = bVel[p3 + 2];
+        // Kinematic angular velocity from dq = q * conj(qPrev)
+        const qw = bQuat[q4], qx = bQuat[q4 + 1], qy = bQuat[q4 + 2], qz = bQuat[q4 + 3];
+        const pw = bPrevQuat[q4], px = -bPrevQuat[q4 + 1], py = -bPrevQuat[q4 + 2], pz = -bPrevQuat[q4 + 3];
+        let dw = qw * pw - qx * px - qy * py - qz * pz;
+        let dx = qw * px + qx * pw + qy * pz - qz * py;
+        let dy = qw * py - qx * pz + qy * pw + qz * px;
+        let dz = qw * pz + qx * py - qy * px + qz * pw;
+        if (dw < 0) { dw = -dw; dx = -dx; dy = -dy; dz = -dz; }
+        const sinHalf = Math.hypot(dx, dy, dz);
+        const scale = sinHalf > 1e-12 ? (2 * Math.atan2(sinHalf, dw)) / (sinHalf * h) : 2 * invHTrack;
+        bOmega[p3] = dx * scale; bOmega[p3 + 1] = dy * scale; bOmega[p3 + 2] = dz * scale;
+        bPreOmega[p3] = bOmega[p3]; bPreOmega[p3 + 1] = bOmega[p3 + 1]; bPreOmega[p3 + 2] = bOmega[p3 + 2];
+      }
+    }
+
     // Reset per-substep Lagrange multipliers for compliant constraints
     for (let i = 0; i < this.distanceConstraints.length; i++) this.distanceConstraints[i].lambda = 0;
     for (let i = 0; i < this.springs.length; i++) this.springs[i].lambda = 0;
@@ -763,7 +926,9 @@ export class World {
       if (this._nBlContacts > 0) this._projectBodyLinkContacts();
       if (this._nBcContacts > 0) this._projectBodyColliderContacts();
 
-      for (let i = 0; i < this.joints.length; i++) solveJointPosition(this, this.joints[i], h);
+      for (let i = 0; i < this.joints.length; i++) {
+        if (!this.joints[i].kinematic) solveJointPosition(this, this.joints[i], h);
+      }
       for (let i = 0; i < this.springs.length; i++) solveSpring(this, this.springs[i], h);
       for (let i = 0; i < this.distanceConstraints.length; i++) solveDistanceConstraint(this, this.distanceConstraints[i], h);
       for (let i = 0; i < this.attachments.length; i++) solveAttachment(this, this.attachments[i], h);
@@ -852,7 +1017,7 @@ export class World {
     }
 
     for (let i = 0; i < this.joints.length; i++) {
-      solveJointVelocity(this, this.joints[i], h);
+      if (!this.joints[i].kinematic) solveJointVelocity(this, this.joints[i], h);
     }
   }
 
