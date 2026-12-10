@@ -16,9 +16,11 @@ import numpy as np
 import pytest
 
 from v2s.planar.depth import (
+    decompose_homography,
     estimate_layer_depth,
     homography_at_depth,
     pinhole_K,
+    project_point_between_depths,
 )
 from v2s.planar.frame import CanonicalFrame, PlanarRegistrar
 from v2s.planar.grid import classify_orthogonal_grid, fit_orthogonal_grid
@@ -668,3 +670,150 @@ def test_cream_under_cream_grid_and_parallax_1080p():
             union = int((((pred_lbl == code) | (gt_lbl == code)) & seen).sum())
             iou = inter / max(union, 1)
             assert iou >= 0.98, f"{mid} cream-under-cream {cname} IoU {iou:.4f} < 0.98 bar"
+
+
+def test_pin_cap_parallax_and_exact_depth_homography() -> None:
+    """Synthetic ground-truth parallax test for proud pin caps and exact H(0)==H depth homography.
+
+    Bars written before running:
+      1. Exact identity H(0) == H to < 1e-10 even when the reference homography has 3% y-aspect skew
+         (regression test against SVD-column distortion in homography_at_depth).
+      2. Analytical pin-axis recovery via project_point_between_depths(xy_z0, H, K, 0.0, z_cap) recovers
+         exact 3D pin axes to < 1e-9 mm across 12 oblique views (yaw +-22 deg, pitch +-18 deg, tz 180-260 mm)
+         where uncorrected z=0 projection error exceeds 0.65 mm RMS.
+      3. End-to-end rendered circular metallic caps at z_cap = -2.20 mm (with sensor noise and blur):
+         - Uncorrected z=0 tracking error > 0.50 mm RMS (confirms strong parallax regime).
+         - Both project_point_between_depths(xy_z0, H, K, 0.0, z_cap) and direct homography_at_depth(H, K, z_cap)
+           tracking recover true pin x within <= 0.12 mm RMS and <= 0.25 mm max error, with residual parallax
+           slope <= 0.25 mm.
+    """
+    rng = np.random.default_rng(2026)
+
+    # ---- 1. Regression bar: H(0) == H to < 1e-10 even under 3% aspect-skewed homography!
+    H_base = _pose_H_img_from_mm(14.0, -11.0, 6.0, 15.0, -8.0, 220.0)
+    H_skew = H_base @ np.diag([1.0, 0.97, 1.0])
+    H_skew /= H_skew[2, 2]
+    H_d0 = homography_at_depth(H_skew, K_MAT, 0.0)
+    assert float(np.max(np.abs(H_d0 - H_skew))) < 1e-10, f"H(0) != H: max diff {np.max(np.abs(H_d0 - H_skew))}"
+    # Verify depth linearity is symmetric for +d and -d without zero-jump discontinuity!
+    p_a = np.array([-35.0, 0.0, 1.0])
+    p_b = np.array([+35.0, 0.0, 1.0])
+    def _span(Hm: np.ndarray) -> float:
+        a, b = Hm @ p_a, Hm @ p_b
+        return float(np.linalg.norm(a[:2] / a[2] - b[:2] / b[2]))
+    sp0 = _span(H_skew)
+    sp_pos = _span(homography_at_depth(H_skew, K_MAT, +2.0))
+    sp_neg = _span(homography_at_depth(H_skew, K_MAT, -2.0))
+    assert sp_pos < sp0 < sp_neg, f"monotonicity violated: {sp_pos:.2f}, {sp0:.2f}, {sp_neg:.2f}"
+    # Rates |sp_pos - sp0| and |sp_neg - sp0| must agree within 5% (no step jump at d=0!)
+    assert abs((sp_neg - sp0) - (sp0 - sp_pos)) / max(sp0 - sp_pos, 1e-6) < 0.05
+
+    # ---- 2. Analytical & end-to-end rendered cap-to-axis parallax recovery at z_cap = -2.20 mm!
+    z_cap_true = -2.20
+    w_c = int(round((CANON_X[1] - CANON_X[0]) / CANON_MM_PX))
+    h_c = int(round((CANON_Y[1] - CANON_Y[0]) / CANON_MM_PX))
+    yy, xx = np.mgrid[0:h_c, 0:w_c]
+    x_mm = CANON_X[0] + xx * CANON_MM_PX
+    y_mm = CANON_Y[1] - yy * CANON_MM_PX
+    full_red, ecc_mask = _make_rigid_frame_mask(x_mm, y_mm)
+    tpl_bgr = np.zeros((h_c, w_c, 3), dtype=np.uint8)
+    tpl_bgr[full_red] = FRAME_BGR
+    canon = CanonicalFrame(tpl_bgr, ecc_mask, CANON_MM_PX, (CANON_X[0], CANON_Y[1]),
+                           ref_width_mm=120.0, landmarks_mm=dict(RIVETS))
+    pin_slots_test = [
+        SlotSpec("pin_l", "x", fixed_coord_mm=20.0, range_mm=(-36.0, -6.0), pin_radius_mm=4.6),
+        SlotSpec("pin_r", "x", fixed_coord_mm=-14.0, range_mm=(6.0, 36.0), pin_radius_mm=4.6),
+    ]
+    gt_pins = {"pin_l": -30.5, "pin_r": +28.0}
+
+    poses = [
+        (yaw, pitch, float(rng.uniform(-6.0, 6.0)), tx, ty, tz)
+        for yaw, pitch, tx, ty, tz in [
+            (-20.0, 10.0, -35.0, 8.0, 195.0),
+            (-16.0, -12.0, -25.0, -10.0, 210.0),
+            (-12.0, 15.0, 30.0, 12.0, 200.0),
+            (-8.0, -16.0, 40.0, -6.0, 225.0),
+            (-18.0, 6.0, -40.0, 15.0, 185.0),
+            (18.0, -10.0, 35.0, -12.0, 195.0),
+            (22.0, 12.0, 25.0, 6.0, 205.0),
+            (15.0, -18.0, -30.0, -8.0, 215.0),
+            (10.0, 14.0, -42.0, 10.0, 190.0),
+            (20.0, -8.0, 42.0, 14.0, 230.0),
+            (-22.0, -14.0, 20.0, -15.0, 200.0),
+            (14.0, 16.0, -20.0, 4.0, 240.0),
+        ]
+    ]
+
+    err_z0_ana, err_cor_ana = [], []
+    err_z0_img, err_proj_img, err_warp_img = [], [], []
+    slopes_img, res_proj_img = [], []
+
+    for yaw, pitch, roll, tx, ty, tz in poses:
+        H_gt = _pose_H_img_from_mm(yaw, pitch, roll, tx, ty, tz)
+        H_cap = homography_at_depth(H_gt, K_MAT, z_cap_true)
+        H_z0_inv = np.linalg.inv(H_gt)
+        R_p, t_p, _ = decompose_homography(H_gt, K_MAT)
+        C_cam = -R_p.T @ t_p
+
+        # Build a clean synthetic front image with dark frame background and circular metallic caps rendered at z = z_cap_true!
+        img_w, img_h = 1920, 1080
+        canvas = np.full((img_h, img_w, 3), (70, 80, 95), dtype=np.uint8)
+        frame_img = cv2.warpPerspective(canon.template_bgr, H_gt @ canon.T_mm_from_px, (img_w, img_h), flags=cv2.INTER_LINEAR)
+        frame_msk = cv2.warpPerspective(full_red.astype(np.uint8) * 255, H_gt @ canon.T_mm_from_px, (img_w, img_h), flags=cv2.INTER_NEAREST) > 127
+        canvas[frame_msk] = frame_img[frame_msk]
+
+        # Render the 2 circular silver pin caps strictly on the z = z_cap_true plane!
+        cap_layer = np.zeros((h_c, w_c, 3), dtype=np.uint8)
+        cap_mask = np.zeros((h_c, w_c), dtype=np.uint8)
+        for sl in pin_slots_test:
+            xt, yt = gt_pins[sl.id], sl.fixed_coord_mm
+            # Analytical projection of cap center at z_cap onto z=0 plane
+            uv_cap = H_cap @ np.array([xt, yt, 1.0])
+            p_z0 = H_z0_inv @ uv_cap
+            xy_z0 = np.array([p_z0[0] / p_z0[2], p_z0[1] / p_z0[2]])
+            err_z0_ana.append(float(np.hypot(xy_z0[0] - xt, xy_z0[1] - yt)))
+            xy_rec = project_point_between_depths(xy_z0, H_gt, K_MAT, 0.0, z_cap_true)
+            err_cor_ana.append(float(np.hypot(xy_rec[0] - xt, xy_rec[1] - yt)))
+
+            c_px, r_px = canon.mm_to_px(np.array([xt, yt]))
+            rad_px = int(round(sl.pin_radius_mm / CANON_MM_PX))
+            cv2.circle(cap_layer, (int(round(c_px)), int(round(r_px))), rad_px, (185, 190, 195), -1, cv2.LINE_AA)
+            cv2.circle(cap_layer, (int(round(c_px)), int(round(r_px))), rad_px, (45, 45, 48), 2, cv2.LINE_AA)
+            cv2.circle(cap_mask, (int(round(c_px)), int(round(r_px))), rad_px + 1, 255, -1)
+
+        cap_w = cv2.warpPerspective(cap_layer, H_cap @ canon.T_mm_from_px, (img_w, img_h), flags=cv2.INTER_LINEAR)
+        cap_m = cv2.warpPerspective(cap_mask, H_cap @ canon.T_mm_from_px, (img_w, img_h), flags=cv2.INTER_NEAREST) > 127
+        canvas[cap_m] = cap_w[cap_m]
+        canvas = cv2.GaussianBlur(canvas, (3, 3), 0.5)
+        noise = rng.normal(0.0, 3.0, canvas.shape)
+        canvas = np.clip(canvas.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+
+        # Track on z=0 warp (uncorrected), then project to z_cap; AND track directly on z=z_cap warp!
+        w_z0 = cv2.warpPerspective(canvas, H_gt @ canon.T_mm_from_px, (w_c, h_c), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+        w_cap = cv2.warpPerspective(canvas, H_cap @ canon.T_mm_from_px, (w_c, h_c), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+        for sl in pin_slots_test:
+            xt, yt = gt_pins[sl.id], sl.fixed_coord_mm
+            obs_z0 = track_slot_pin(w_z0, canon, sl, rigid_bgr=FRAME_BGR, perp_tol_mm=2.5)
+            obs_cap = track_slot_pin(w_cap, canon, sl, rigid_bgr=FRAME_BGR, perp_tol_mm=2.5)
+            assert obs_z0.ok and obs_cap.ok
+            err_z0_img.append(float(obs_z0.coord_mm - xt))
+            xy_proj = project_point_between_depths((obs_z0.coord_mm, obs_z0.perp_mm), H_gt, K_MAT, 0.0, z_cap_true)
+            err_proj_img.append(float(xy_proj[0] - xt))
+            err_warp_img.append(float(obs_cap.coord_mm - xt))
+            slopes_img.append(float((xt - C_cam[0]) / abs(C_cam[2])))
+            res_proj_img.append(float(xy_proj[0] - xt))
+
+    rms_z0_ana = float(np.sqrt(np.mean(np.square(err_z0_ana))))
+    assert rms_z0_ana > 0.65, f"expected strong parallax >0.65 mm, got {rms_z0_ana:.3f} mm"
+    assert float(np.max(err_cor_ana)) < 1e-9, f"analytical recovery error {max(err_cor_ana)}"
+
+    rms_z0_img = float(np.sqrt(np.mean(np.square(err_z0_img))))
+    rms_proj_img = float(np.sqrt(np.mean(np.square(err_proj_img))))
+    rms_warp_img = float(np.sqrt(np.mean(np.square(err_warp_img))))
+    assert rms_z0_img > 0.50, f"uncorrected z=0 RMS {rms_z0_img:.3f} mm too small to test parallax"
+    assert rms_proj_img <= 0.12, f"project_point_between_depths RMS {rms_proj_img:.3f} mm > 0.12 mm bar"
+    assert rms_warp_img <= 0.12, f"homography_at_depth(z_cap) RMS {rms_warp_img:.3f} mm > 0.12 mm bar"
+    assert float(np.max(np.abs(err_proj_img))) <= 0.25, f"max proj error {np.max(np.abs(err_proj_img)):.3f} mm > 0.25 mm bar"
+    assert float(np.max(np.abs(err_warp_img))) <= 0.25, f"max warp error {np.max(np.abs(err_warp_img)):.3f} mm > 0.25 mm bar"
+    slope_res = float(np.polyfit(slopes_img, res_proj_img, 1)[0])
+    assert abs(slope_res) <= 0.25, f"residual parallax slope {slope_res:.3f} mm > 0.25 mm bar"

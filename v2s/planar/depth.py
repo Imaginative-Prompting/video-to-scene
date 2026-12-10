@@ -123,15 +123,42 @@ def homography_at_depth(H_img_from_mm: np.ndarray, K: np.ndarray, depth_mm: floa
 
     Positive `depth_mm` moves farther from the camera along the plane normal (into the layered stack);
     negative `depth_mm` moves in front of the reference plane (e.g. proud rivet/pin caps).
+    Preserves the exact first two columns of `H_img_from_mm` so `homography_at_depth(H, K, 0.0) == H`
+    to machine precision even if the reference homography has slight metric aspect noise.
     """
-    R, t, _ = decompose_homography(H_img_from_mm, K)
+    Kinv = np.linalg.inv(K)
+    M = Kinv @ np.asarray(H_img_from_mm, dtype=np.float64)
+    if M[2, 2] < 0:
+        M = -M
+    R, t, lam = decompose_homography(H_img_from_mm, K)
     # Choose normal direction pointing AWAY from the camera (into the object: r_into . t > 0).
     r_into = R[:, 2] if float(R[:, 2] @ t) > 0 else -R[:, 2]
     t_d = t + float(depth_mm) * r_into
-    H_d = K @ np.column_stack([R[:, 0], R[:, 1], t_d])
+    H_d = K @ np.column_stack([lam * M[:, 0], lam * M[:, 1], t_d])
     if abs(H_d[2, 2]) > 1e-12:
         H_d /= H_d[2, 2]
     return H_d
+
+
+def project_point_between_depths(
+    xy_mm: tuple[float, float] | np.ndarray,
+    H_img_from_mm: np.ndarray,
+    K: np.ndarray,
+    from_depth_mm: float = 0.0,
+    to_depth_mm: float = 0.0,
+) -> np.ndarray:
+    """Intersect the viewing ray through canonical `(x, y)` on plane `from_depth_mm` with plane `to_depth_mm`.
+
+    For a vertical pin whose raised cap sits at `z_cap < 0` (in front of `z = 0`) and whose image position was
+    measured on the `z = 0` canonical warp, `project_point_between_depths(xy_z0, H, K, 0.0, z_cap)` recovers
+    the true perpendicular pin axis `(x_axis, y_axis)` on every parallel plane (including recessed maze plies).
+    """
+    H_from = homography_at_depth(H_img_from_mm, K, from_depth_mm)
+    H_to = homography_at_depth(H_img_from_mm, K, to_depth_mm)
+    p = np.array([float(xy_mm[0]), float(xy_mm[1]), 1.0], dtype=np.float64)
+    uv = H_from @ p
+    q = np.linalg.solve(H_to, uv)
+    return np.array([float(q[0] / q[2]), float(q[1] / q[2])], dtype=np.float64)
 
 
 def _grad_mag(gray: np.ndarray) -> np.ndarray:
