@@ -12,11 +12,42 @@ import {
   projectWorldPointToScreen,
   sequenceDuration,
 } from "../../viewer/sequence.js";
+import * as THREE from "../../viewer/vendor/three/three.module.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MODEL_DIR = process.env.PLANAR_MAZE_MODEL_DIR
   ? path.resolve(process.env.PLANAR_MAZE_MODEL_DIR)
   : path.resolve(__dirname, "../../samples/planar-maze-synthetic/model");
+
+/**
+ * Deterministic PRNG (mulberry32) for reproducible projection fuzzing against three.js.
+ * @param {number} seed
+ */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Reference screen-space projection using the vendored three.js PerspectiveCamera + Vector3.project().
+ * @param {[number,number,number]} point
+ * @param {{ pos: [number,number,number], target: [number,number,number], fov: number }} camSpec
+ * @param {{ width: number, height: number }} vp
+ * @returns {[number, number]}
+ */
+function threeProjectToScreen(point, camSpec, vp) {
+  const cam = new THREE.PerspectiveCamera(camSpec.fov, vp.width / vp.height, 0.001, 100);
+  cam.position.set(camSpec.pos[0], camSpec.pos[1], camSpec.pos[2]);
+  cam.lookAt(camSpec.target[0], camSpec.target[1], camSpec.target[2]);
+  cam.updateMatrixWorld(true);
+  const v = new THREE.Vector3(point[0], point[1], point[2]).project(cam);
+  return [(v.x * 0.5 + 0.5) * vp.width, (-v.y * 0.5 + 0.5) * vp.height];
+}
 
 describe("Timed callout projection and visibility math (viewer/sequence.js)", () => {
   it("projects target center to viewport center, shifts off-axis anchors accurately, and rejects points behind camera", () => {
@@ -37,6 +68,95 @@ describe("Timed callout projection and visibility math (viewer/sequence.js)", ()
 
     // Point behind camera plane returns null
     assert.equal(projectWorldPointToScreen([0, 0, 3], cam, vp), null);
+  });
+
+  it("matches vendored three.js PerspectiveCamera + Vector3.project() within 1e-6 px across 55 seeded and edge cases", () => {
+    const rng = mulberry32(20261210);
+    const viewports = [
+      { width: 1920, height: 1080 }, // 16:9 landscape
+      { width: 1080, height: 1920 }, // 9:16 portrait
+    ];
+
+    /** @type {Array<{ label: string, point: [number,number,number], cam: { pos: [number,number,number], target: [number,number,number], fov: number }, vp: { width: number, height: number } }>} */
+    const cases = [
+      // Fixed off-axis 16:9 case matching the synthetic sample check_latch exploded center
+      {
+        label: "sample_fixed_16x9",
+        point: [0.0, 0.0288, -0.01],
+        cam: { pos: [0.12, 0.14, 0.24], target: [0.0, 0.03, 0.0], fov: 34 },
+        vp: viewports[0],
+      },
+      // Same off-axis camera in 9:16 portrait
+      {
+        label: "sample_fixed_9x16",
+        point: [-0.015, 0.04, 0.02],
+        cam: { pos: [0.12, 0.14, 0.24], target: [0.0, 0.03, 0.0], fov: 34 },
+        vp: viewports[1],
+      },
+      // Steep camera above the target (80 deg & 88 deg overhead)
+      {
+        label: "overhead_80deg",
+        point: [0.025, 0.01, -0.018],
+        cam: { pos: [0.02, 0.40, 0.07], target: [0.0, 0.01, -0.005], fov: 34 },
+        vp: viewports[0],
+      },
+      {
+        label: "overhead_88deg_9x16",
+        point: [-0.03, 0.005, 0.012],
+        cam: { pos: [0.005, 0.50, 0.017], target: [0.0, 0.0, 0.0], fov: 40 },
+        vp: viewports[1],
+      },
+      // Point right near the frustum corner (ndc ~ +0.97, -0.96)
+      {
+        label: "near_frustum_edge",
+        point: [0.97 * (1920 / 1080) * Math.tan((34 * Math.PI) / 360) * 1.5, -0.96 * Math.tan((34 * Math.PI) / 360) * 1.5, 0.0],
+        cam: { pos: [0.0, 0.0, 1.5], target: [0.0, 0.0, 0.0], fov: 34 },
+        vp: viewports[0],
+      },
+    ];
+
+    // 50 seeded random off-axis cameras and points across both 16:9 and 9:16
+    for (let i = 0; i < 50; i++) {
+      const vp = viewports[i % 2];
+      const fov = 24 + rng() * 46; // 24..70 deg
+      const az = (rng() * 2 - 1) * Math.PI;
+      const el = (rng() * 1.5 - 0.35) * (Math.PI / 2); // -31.5 deg .. +103.5 deg (clamped below 88 deg)
+      const elClamped = Math.max(-1.2, Math.min(1.52, el));
+      const dist = 0.25 + rng() * 2.5;
+      /** @type {[number,number,number]} */
+      const target = [(rng() - 0.5) * 0.4, (rng() - 0.5) * 0.4, (rng() - 0.5) * 0.4];
+      /** @type {[number,number,number]} */
+      const pos = [
+        target[0] + dist * Math.cos(elClamped) * Math.sin(az),
+        target[1] + dist * Math.sin(elClamped),
+        target[2] + dist * Math.cos(elClamped) * Math.cos(az),
+      ];
+      // Offset point around target well inside front half-space
+      const spread = dist * 0.22;
+      /** @type {[number,number,number]} */
+      const point = [
+        target[0] + (rng() * 2 - 1) * spread,
+        target[1] + (rng() * 2 - 1) * spread,
+        target[2] + (rng() * 2 - 1) * spread,
+      ];
+      cases.push({ label: `rand_${i}`, point, cam: { pos, target, fov }, vp });
+    }
+
+    let maxErrPx = 0;
+    for (const c of cases) {
+      const ours = projectWorldPointToScreen(c.point, c.cam, c.vp);
+      assert.ok(ours !== null, `${c.label}: expected point in front of camera`);
+      const ref = threeProjectToScreen(c.point, c.cam, c.vp);
+      const errX = Math.abs(ours[0] - ref[0]);
+      const errY = Math.abs(ours[1] - ref[1]);
+      const err = Math.max(errX, errY);
+      if (err > maxErrPx) maxErrPx = err;
+      assert.ok(
+        err < 1e-6,
+        `${c.label}: projectWorldPointToScreen [${ours[0]}, ${ours[1]}] != three.js [${ref[0]}, ${ref[1]}] (err=${err} px)`
+      );
+    }
+    assert.ok(cases.length === 55 && maxErrPx < 1e-6);
   });
 });
 
@@ -162,11 +282,10 @@ describe("Public synthetic 3x5 planar-maze sample sequence & callout evaluation"
     assert.equal(callout.anchors.length, 1);
     assert.equal(callout.anchors[0].partId, "check_latch");
 
-    const expectedScreen = projectWorldPointToScreen(latchCenterGltf, fixedCam, viewport);
-    assert.ok(expectedScreen !== null);
+    const expectedScreen = threeProjectToScreen(latchCenterGltf, fixedCam, viewport);
     const [ax, ay] = callout.anchors[0].screen;
-    assert.ok(Math.abs(ax - expectedScreen[0]) < 1e-9, `leader x mismatch: ${ax} vs ${expectedScreen[0]}`);
-    assert.ok(Math.abs(ay - expectedScreen[1]) < 1e-9, `leader y mismatch: ${ay} vs ${expectedScreen[1]}`);
+    assert.ok(Math.abs(ax - expectedScreen[0]) < 1e-6, `leader x mismatch vs three.js: ${ax} vs ${expectedScreen[0]}`);
+    assert.ok(Math.abs(ay - expectedScreen[1]) < 1e-6, `leader y mismatch vs three.js: ${ay} vs ${expectedScreen[1]}`);
     assert.ok(ax > 0 && ax < viewport.width && ay > 0 && ay < viewport.height, `leader endpoint out of viewport: [${ax}, ${ay}]`);
     assert.ok(Math.abs(callout.labelPos[0] - 0.64 * viewport.width) < 1e-9);
     assert.ok(Math.abs(callout.labelPos[1] - 0.62 * viewport.height) < 1e-9);
