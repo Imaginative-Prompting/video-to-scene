@@ -158,6 +158,17 @@ export function evaluateTrack(track, t, opts = {}) {
       } else if (p1?.quat) {
         entry.quat = [p1.quat[0], p1.quat[1], p1.quat[2], p1.quat[3]];
       }
+      if (p0?.scale && p1?.scale) {
+        entry.scale = [
+          p0.scale[0] + a * (p1.scale[0] - p0.scale[0]),
+          p0.scale[1] + a * (p1.scale[1] - p0.scale[1]),
+          p0.scale[2] + a * (p1.scale[2] - p0.scale[2]),
+        ];
+      } else if (p0?.scale) {
+        entry.scale = [p0.scale[0], p0.scale[1], p0.scale[2]];
+      } else if (p1?.scale) {
+        entry.scale = [p1.scale[0], p1.scale[1], p1.scale[2]];
+      }
       bodies[id] = entry;
     }
   }
@@ -182,6 +193,7 @@ function cloneKeyframe(kf, u) {
       bodies[k] = {
         ...(v.pos ? { pos: [v.pos[0], v.pos[1], v.pos[2]] } : {}),
         ...(v.quat ? { quat: [v.quat[0], v.quat[1], v.quat[2], v.quat[3]] } : {}),
+        ...(v.scale ? { scale: [v.scale[0], v.scale[1], v.scale[2]] } : {}),
       };
     }
   }

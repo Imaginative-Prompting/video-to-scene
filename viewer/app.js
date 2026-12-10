@@ -842,6 +842,8 @@ function resetAllNodesToRest() {
   for (const entry of state.partNodes.values()) {
     entry.node.position.copy(entry.basePos);
     entry.node.quaternion.copy(entry.baseQuat);
+    entry.node.scale.copy(entry.baseScale);
+    entry.node.visible = !entry.info?.hidden_by_default;
   }
 }
 
@@ -877,6 +879,18 @@ function applyTrackPose(tr, localTime, reverseFlag) {
     if (pose.quat) {
       const q = new THREE.Quaternion(pose.quat[1], pose.quat[2], pose.quat[3], pose.quat[0]);
       p.node.quaternion.copy(p.baseQuat).premultiply(q);
+    }
+    if (pose.scale) {
+      // World Z-up [sx, sy, sz] -> glTF Y-up [sx, sz, sy] unless marked gltf
+      const isZero = Math.abs(pose.scale[0]) < 1e-6 || Math.abs(pose.scale[1]) < 1e-6 || Math.abs(pose.scale[2]) < 1e-6;
+      p.node.visible = !isZero;
+      if (!isZero) {
+        if (tr.frame === "gltf") {
+          p.node.scale.set(p.baseScale.x * pose.scale[0], p.baseScale.y * pose.scale[1], p.baseScale.z * pose.scale[2]);
+        } else {
+          p.node.scale.set(p.baseScale.x * pose.scale[0], p.baseScale.y * pose.scale[2], p.baseScale.z * pose.scale[1]);
+        }
+      }
     }
   }
 }
@@ -978,6 +992,154 @@ function updateLabels() {
   }
 }
 
+// Clean timed on-screen callout annotations driven by sequence.json `annotations` array
+const _annoLayer = document.createElement("div");
+_annoLayer.id = "annotations-layer";
+_annoLayer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:8;overflow:hidden;";
+const _annoCanvas = document.createElement("canvas");
+_annoCanvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;";
+_annoLayer.appendChild(_annoCanvas);
+const _annoBoxWrap = document.createElement("div");
+_annoBoxWrap.style.cssText = "position:absolute;inset:0;";
+_annoLayer.appendChild(_annoBoxWrap);
+document.body.appendChild(_annoLayer);
+const _annoProj = new THREE.Vector3();
+const _annoBox = new THREE.Box3();
+
+function updateAnnotations(t) {
+  _annoBoxWrap.innerHTML = "";
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (_annoCanvas.width !== Math.round(w * dpr) || _annoCanvas.height !== Math.round(h * dpr)) {
+    _annoCanvas.width = Math.round(w * dpr);
+    _annoCanvas.height = Math.round(h * dpr);
+  }
+  const ctx = _annoCanvas.getContext("2d");
+  if (ctx) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+  }
+  if (_idPassBackup || _shadowPassBackup) {
+    _annoLayer.style.display = "none";
+    return;
+  }
+  const seq = state.activeSequenceId ? state.sequences.get(state.activeSequenceId) : null;
+  const annos = seq && Array.isArray(seq.annotations) ? seq.annotations : null;
+  if (!annos || annos.length === 0) {
+    _annoLayer.style.display = "none";
+    return;
+  }
+  const dur = Math.max(sequenceDuration(seq), 1e-6);
+  const tEff = state.reverse ? dur - Math.max(0, Math.min(dur, t)) : t;
+  const uiScale = Math.max(1, h / 1080);
+  let anyVisible = false;
+
+  for (const a of annos) {
+    const t0 = Number(a.start ?? 0);
+    const t1 = Number(a.end ?? dur);
+    const fade = Math.max(0.01, Number(a.fade ?? 0.35));
+    if (tEff < t0 || tEff > t1) continue;
+    let alpha = 1.0;
+    if (tEff - t0 < fade) alpha = (tEff - t0) / fade;
+    else if (t1 - tEff < fade) alpha = (t1 - tEff) / fade;
+    alpha = alpha * alpha * (3 - 2 * alpha);
+    if (alpha <= 0.01) continue;
+
+    const targets = Array.isArray(a.targets) ? a.targets : (a.target ? [a.target] : []);
+    const anchors = [];
+    for (const pid of targets) {
+      const entry = state.partNodes.get(pid);
+      if (!entry) continue;
+      _annoBox.setFromObject(entry.node);
+      if (_annoBox.isEmpty()) continue;
+      _annoBox.getCenter(_annoProj);
+      if (Array.isArray(a.anchorOffset)) {
+        _annoProj.x += Number(a.anchorOffset[0] || 0);
+        _annoProj.y += Number(a.anchorOffset[1] || 0);
+        _annoProj.z += Number(a.anchorOffset[2] || 0);
+      }
+      _annoProj.project(camera);
+      if (_annoProj.z > 1) continue;
+      anchors.push([(_annoProj.x * 0.5 + 0.5) * w, (-_annoProj.y * 0.5 + 0.5) * h]);
+    }
+    if (anchors.length === 0) continue;
+    anyVisible = true;
+
+    const mx = anchors.reduce((s, p) => s + p[0], 0) / anchors.length;
+    const my = anchors.reduce((s, p) => s + p[1], 0) / anchors.length;
+    const lx = Array.isArray(a.screenPos) ? Number(a.screenPos[0]) * w : mx + Number(a.offsetPx?.[0] ?? 180) * uiScale;
+    const ly = Array.isArray(a.screenPos) ? Number(a.screenPos[1]) * h : my + Number(a.offsetPx?.[1] ?? 0) * uiScale;
+    const onRight = lx >= mx;
+
+    const pill = document.createElement("div");
+    pill.style.cssText = [
+      "position:absolute",
+      `left:${lx.toFixed(1)}px`,
+      `top:${ly.toFixed(1)}px`,
+      `transform:translate(${onRight ? "0%" : "-100%"}, -50%)`,
+      `opacity:${alpha.toFixed(3)}`,
+      `padding:${(10 * uiScale).toFixed(1)}px ${(18 * uiScale).toFixed(1)}px`,
+      `border-radius:${(7 * uiScale).toFixed(1)}px`,
+      "background:rgba(28,24,22,0.86)",
+      "color:#f6f2eb",
+      "font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',sans-serif",
+      `font-size:${(18 * uiScale).toFixed(1)}px`,
+      "font-weight:500",
+      "letter-spacing:0.015em",
+      "white-space:nowrap",
+      `border:${(1 * uiScale).toFixed(1)}px solid rgba(255,255,255,0.18)`,
+      "box-shadow:0 4px 18px rgba(0,0,0,0.18)",
+    ].join(";");
+    if (a.subtext) {
+      const mainSpan = document.createElement("span");
+      mainSpan.textContent = String(a.text || "");
+      const subSpan = document.createElement("span");
+      subSpan.textContent = "  ·  " + String(a.subtext);
+      subSpan.style.cssText = "opacity:0.78;font-weight:400;";
+      pill.appendChild(mainSpan);
+      pill.appendChild(subSpan);
+    } else {
+      pill.textContent = String(a.text || "");
+    }
+    _annoBoxWrap.appendChild(pill);
+
+    if (ctx) {
+      const kneeX = onRight ? lx - 18 * uiScale : lx + 18 * uiScale;
+      for (const [ax, ay] of anchors) {
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(kneeX, ly);
+        ctx.lineTo(lx, ly);
+        ctx.strokeStyle = `rgba(246,242,235,${(0.50 * alpha).toFixed(3)})`;
+        ctx.lineWidth = 3.2 * uiScale;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(kneeX, ly);
+        ctx.lineTo(lx, ly);
+        ctx.strokeStyle = `rgba(38,32,28,${(0.84 * alpha).toFixed(3)})`;
+        ctx.lineWidth = 1.6 * uiScale;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(ax, ay, 3.8 * uiScale, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(42,36,32,${(0.94 * alpha).toFixed(3)})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(246,242,235,${(0.92 * alpha).toFixed(3)})`;
+        ctx.lineWidth = 1.4 * uiScale;
+        ctx.stroke();
+      }
+    }
+  }
+  _annoLayer.style.display = anyVisible ? "block" : "none";
+}
+
 function renderFrameAt(t) {
   state.time = t;
   applyMechanismAt(t);
@@ -985,6 +1147,7 @@ function renderFrameAt(t) {
   applyCameraAt(t);
   renderer.render(scene, camera);
   updateLabels();
+  updateAnnotations(t);
   syncHudReadout();
 }
 
@@ -1402,6 +1565,7 @@ async function init() {
           node: obj,
           basePos: obj.position.clone(),
           baseQuat: obj.quaternion.clone(),
+          baseScale: obj.scale.clone(),
           info,
           meshes,
         });
@@ -1487,6 +1651,7 @@ function enterIdPass() {
   scene.background = new THREE.Color(0x000000);
   renderer.toneMapping = THREE.NoToneMapping;
   groundMesh.visible = false;
+  _annoLayer.style.display = "none";
 
   partOrder.forEach((pid, i) => {
     const idx = i + 1;
@@ -1545,6 +1710,7 @@ function exitIdPass() {
   groundMesh.visible = _idPassBackup.savedGroundVis;
   _idPassBackup = null;
   renderer.render(scene, camera);
+  updateAnnotations(state.time);
 }
 
 let _shadowPassBackup = null;
@@ -1570,6 +1736,7 @@ function enterShadowPass() {
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.toneMappingExposure = 1.0;
   groundMesh.visible = false;
+  _annoLayer.style.display = "none";
   hemiLight.intensity = 0;
   overheadLight.intensity = 0;
   fillLight.intensity = 0;
@@ -1602,6 +1769,7 @@ function exitShadowPass() {
   for (const [lt, val] of _shadowPassBackup.savedLights) lt.intensity = val;
   _shadowPassBackup = null;
   renderer.render(scene, camera);
+  updateAnnotations(state.time);
 }
 
 /** @type {any} */ (window).__v2s = {
