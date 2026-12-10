@@ -14,20 +14,32 @@ off it is. A check that couldn't be made is printed as UNPROVEN, never as a pass
 
 ## Where it stands
 
-Built in the open, one stage at a time. This table is the truth on the day it was last edited.
+Built in the open, one stage at a time. This table is the truth on the day it was last edited; every **works** claim names the test file on `main` that proves it.
 
 | Stage | What it does | Status |
 |---|---|---|
-| 0 · capture | checks your clips and photos, scores them, says what to film again | **works** |
-| 1 · frames | decodes every frame by its exact presentation time (phone video is variable frame rate) | **works** |
-| 2 · cameras | solves where the phone was, measures the lens, sets true metres and up from what you measured | **works** |
-| 3 · reconstruction | dense points (OpenMVS, run separately), checked against the solve and the floor; a sheet of measured dimensions | **works** (a gaussian splat and fitted axes: planned) |
-| 4 · parts | the machine as named, true-size parts, written as a build script from the measurements; every part checked against the dense points and drawn over the footage; glTF out | **works** (the inventory pass: planned) |
+| 0 · capture | checks your clips and photos (including VFR/slo-mo timestamps and flicker), scores them, says what to film again | **works** (`tests/test_project.py`, `tests/test_slomo_track.py`, `tests/test_hdr.py`) |
+| 1 · frames | decodes every frame by its exact presentation time (phone video is variable frame rate) | **works** (`tests/test_video.py`, `tests/test_runner.py`) |
+| 2 · cameras | solves where the phone was, measures the lens, sets true metres and up from what you measured | **works** (`tests/test_geometry.py`, `tests/test_pose_outliers.py`, `tests/test_qa.py`) |
+| 3 · reconstruction | dense points (OpenMVS, run separately), checked against the solve and the floor; a sheet of measured dimensions | **works** (`tests/test_plyio.py`; gaussian splat and fitted axes: planned) |
+| 4 · parts | named, true-size parts built from measurements, vector outlines fit to rasters, or extruded watertight ply stacks; checked against dense points and footage; glTF out | **works** (`tests/test_library.py`, `tests/test_fit.py`, `tests/test_vectorize.py`, `tests/test_plies.py`; ply-stack flow works on a private sample; public sample planned; inventory pass: planned) |
 | 5 · materials and light | textures from the footage, light only from sources the footage shows, baked | planned |
-| 6 · mechanism | how fast each joint turns, measured on a clip of it running (registered into the walk) | **works** for speeds (gear ratios: planned) |
+| 6 · mechanism | joint speeds from running footage, slo-mo disc/chain/flag tracking, and multi-DOF channel search for constrained mechanisms | **works** (`tests/test_motion.py`, `tests/test_slomo_track.py`, `tests/test_slomo_disc_chains.py`, `tests/test_mechanism_search.py`; planar mechanism flow works on a private sample; public sample planned; gear ratios: planned) |
 | 7 · scene | ground, surroundings and sky | planned |
-| 8 · app | a three.js viewer: tour, tap a part for its numbers, exploded view, the machine running | planned |
-| 9 · QA | the model against what it never saw: a held-out taped length, a part measured with a tape, and held-out photos registered into the solve with the model drawn from their cameras and scored against the photo's edges | **works** (clash and load: planned) |
+| 8 · app | self-contained three.js viewer on `127.0.0.1`: part inspector, exploded view, sequenced tracks, time-aware camera path, timed callouts, and deterministic capture | **works** for packaging, loopback server, tracks, camera path, colour gate, and capture gate checks (`tests/test_stage8_app.py`, `sim/test/tracks.test.js`, `sim/test/cameraPath.test.js`); timed callouts and live headless capture work on a private sample; public sample planned |
+| 9 · QA | the model against what it never saw: a held-out taped length, a part measured with a tape, and held-out photos registered into the solve with the model drawn from their cameras and scored against the photo's edges | **works** (`tests/test_qa.py`; planar held-out overlay works on a private sample; clash and load: planned) |
+
+### Modules on `main`
+
+Reusable building blocks underneath the stages, with their test coverage:
+
+| Module | What it holds | Status |
+|---|---|---|
+| `v2s/planar/` | planar mechanisms: rigid-frame registration, parallax depth & exact `homography_at_depth`, follower tracking through a refracting layer, two-depth label rasters (`WALL`/`CHANNEL`/`UNSEEN`) + orthogonal grid fit, and per-observation clearance audit with per-frame reasons (`blur`, `blur_rim`, `occluder`, `motion`, `view_angle`, `low_score`, `unexplained`) | **works** on synthetic 1080p tests (`tests/test_planar.py`); works on a private sample; public sample planned |
+| `v2s/parts/vectorize.py`, `v2s/parts/plies.py` | CAD outlines (lines, arcs, circles, stadiums) recovered from noisy rasters, and watertight extruded ply stacks with provenance and non-intersecting exploded tracks | **works** (`tests/test_vectorize.py`, `tests/test_plies.py`); works on a private sample; public sample planned |
+| `v2s/mechanism/` | multi-DOF channel search (raster and polygon), linked-follower coupling, release layers, and measured-state validation | **works** (`tests/test_mechanism_search.py`); works on a private sample; public sample planned |
+| `sim/` | zero-dependency deterministic XPBD physics engine (strands, rigid bodies, revolute/prismatic joints, compliant springs, contacts) and kinematic joint/scale tracks | **works** (`sim/test/*.test.js` — 28 Node tests covering Bessel chain modes, pull-only strands, pendulum/spring/joints, Coulomb friction, momentum, energy, determinism, schema, benchmark, and kinematic/scale tracks) |
+| `viewer/`, `v2s/stages/s08_app/` | three.js studio viewer with exploded view, sequenced playback, time-aware C¹ Catmull-Rom/Hermite camera path, timed on-screen callouts, CIEDE2000 colour gate, and deterministic `?t=<s>&capture=1` headless capture | **works** for packaging, loopback server, exploded/sequenced tracks, camera path, and colour/capture gates (`tests/test_stage8_app.py`, `sim/test/tracks.test.js`, `sim/test/cameraPath.test.js`); timed callouts and live browser capture work on a private sample; public sample planned |
 
 `v2s run` passes over a stage that isn't built yet, says so, and lists it as UNPROVEN at the end. It never writes
 placeholder output.
