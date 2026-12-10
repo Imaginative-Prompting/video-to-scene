@@ -13,7 +13,7 @@ import { GLTFLoader } from "./vendor/three/jsm/loaders/GLTFLoader.js";
 import { PLYLoader } from "./vendor/three/jsm/loaders/PLYLoader.js";
 import { RoomEnvironment } from "./vendor/three/jsm/environments/RoomEnvironment.js";
 import { evaluateCameraPath, buildDefaultCameraPath } from "./cameraPath.js";
-import { evaluateSequence, sequenceDuration } from "./sequence.js";
+import { evaluateSequence, sequenceDuration, annotationAlpha } from "./sequence.js";
 import { evaluateTrack, loadScene, trackDuration } from "./sim/src/index.js";
 
 const consoleErrors = [];
@@ -1036,15 +1036,8 @@ function updateAnnotations(t) {
   let anyVisible = false;
 
   for (const a of annos) {
-    const t0 = Number(a.start ?? 0);
-    const t1 = Number(a.end ?? dur);
-    const fade = Math.max(0.01, Number(a.fade ?? 0.35));
-    if (tEff < t0 || tEff > t1) continue;
-    let alpha = 1.0;
-    if (tEff - t0 < fade) alpha = (tEff - t0) / fade;
-    else if (t1 - tEff < fade) alpha = (t1 - tEff) / fade;
-    alpha = alpha * alpha * (3 - 2 * alpha);
-    if (alpha <= 0.01) continue;
+    const alpha = annotationAlpha(a, tEff, dur);
+    if (alpha <= 0) continue;
 
     const targets = Array.isArray(a.targets) ? a.targets : (a.target ? [a.target] : []);
     const anchors = [];

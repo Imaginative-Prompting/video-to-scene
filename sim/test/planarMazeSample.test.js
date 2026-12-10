@@ -6,15 +6,42 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { evaluateTrack, trackDuration } from "../src/tracks.js";
-import { evaluateSequence, sequenceDuration } from "../../viewer/sequence.js";
+import {
+  evaluateAnnotations,
+  evaluateSequence,
+  projectWorldPointToScreen,
+  sequenceDuration,
+} from "../../viewer/sequence.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MODEL_DIR = process.env.PLANAR_MAZE_MODEL_DIR
   ? path.resolve(process.env.PLANAR_MAZE_MODEL_DIR)
   : path.resolve(__dirname, "../../samples/planar-maze-synthetic/model");
 
-describe("Public synthetic 3x5 planar-maze sample sequence & viewer evaluation", () => {
-  it("evaluates the full 20 s sequence deterministically with exact locked, solved, released, and relocked states", (t) => {
+describe("Timed callout projection and visibility math (viewer/sequence.js)", () => {
+  it("projects target center to viewport center, shifts off-axis anchors accurately, and rejects points behind camera", () => {
+    const cam = { pos: [0, 0, 2], target: [0, 0, 0], fov: 60 };
+    const vp = { width: 1920, height: 1080 };
+
+    const center = projectWorldPointToScreen([0, 0, 0], cam, vp);
+    assert.ok(center !== null);
+    assert.ok(Math.abs(center[0] - 960) < 1e-9);
+    assert.ok(Math.abs(center[1] - 540) < 1e-9);
+
+    // At distance cz = 2 with fov = 60 deg, half-height in world units is 2 * tan(30 deg) = 2 / sqrt(3).
+    // Moving +1/sqrt(3) in +Y shifts ndcY by +0.5 -> sy = 540 - 270 = 270 px.
+    const upHalf = projectWorldPointToScreen([0, 1 / Math.sqrt(3), 0], cam, vp);
+    assert.ok(upHalf !== null);
+    assert.ok(Math.abs(upHalf[0] - 960) < 1e-9);
+    assert.ok(Math.abs(upHalf[1] - 270) < 1e-9);
+
+    // Point behind camera plane returns null
+    assert.equal(projectWorldPointToScreen([0, 0, 3], cam, vp), null);
+  });
+});
+
+describe("Public synthetic 3x5 planar-maze sample sequence & callout evaluation", () => {
+  it("evaluates the full 20 s sequence deterministically with exact locked, solved, released, relocked states and timed callouts", (t) => {
     const mechPath = path.join(MODEL_DIR, "mechanism.json");
     if (!fs.existsSync(mechPath)) {
       t.skip("Generated model not present; run: python samples/planar-maze-synthetic/generate.py");
@@ -90,5 +117,64 @@ describe("Public synthetic 3x5 planar-maze sample sequence & viewer evaluation",
       assert.ok(Math.abs(runA[0].camera.pos[i] - runA[nFrames].camera.pos[i]) < 1e-6);
       assert.ok(Math.abs(runA[0].camera.target[i] - runA[nFrames].camera.target[i]) < 1e-6);
     }
+
+    // --- Timed callout verification (show/hide times, anchor part, screen-space leader endpoint) ---
+    assert.ok(Array.isArray(seqDoc.annotations) && seqDoc.annotations.length === 1);
+    const annoSpec = seqDoc.annotations[0];
+    assert.equal(annoSpec.id, "check_latch_callout");
+    assert.deepEqual(annoSpec.targets, ["check_latch"]);
+    assert.equal(annoSpec.start, 4.2);
+    assert.equal(annoSpec.end, 5.8);
+
+    const latchPart = partsDoc.parts.find((p) => p.id === "check_latch");
+    assert.ok(latchPart && Array.isArray(latchPart.bounds_m), "check_latch anchor part must exist in parts.json");
+
+    // Compute check_latch's exploded glTF world center at t = 5.0 s: world (+Z up) -> glTF (+Y up) = (x, z, -y)
+    const [bMin, bMax] = latchPart.bounds_m;
+    const baseWorld = [0.5 * (bMin[0] + bMax[0]), 0.5 * (bMin[1] + bMax[1]), 0.5 * (bMin[2] + bMax[2])];
+    const dzExplode = expPose.bodies.check_latch.pos[2];
+    /** @type {[number,number,number]} */
+    const latchCenterGltf = [baseWorld[0], baseWorld[2] + dzExplode, -baseWorld[1]];
+
+    const fixedCam = { pos: /** @type {[number,number,number]} */ ([0.12, 0.14, 0.24]), target: /** @type {[number,number,number]} */ ([0.0, 0.03, 0.0]), fov: 34 };
+    const viewport = { width: 1920, height: 1080 };
+    const partCenters = { check_latch: latchCenterGltf };
+
+    // Hidden before start (4.2 s) and after end (5.8 s), including when assembled/reassembled
+    for (const tHidden of [0.0, 2.5, 4.19, 5.81, 7.5, 13.0, 20.0]) {
+      const vis = evaluateAnnotations(seqDoc, tHidden, { camera: fixedCam, viewport, partCenters });
+      assert.equal(vis.length, 0, `callout must be hidden at t=${tHidden}`);
+    }
+
+    // Fade-in midpoint (4.2 + 0.125 = 4.325 s) -> smoothstep(0.5) = 0.5 exact
+    const fadeIn = evaluateAnnotations(seqDoc, 4.325, { camera: fixedCam, viewport, partCenters });
+    assert.equal(fadeIn.length, 1);
+    assert.ok(Math.abs(fadeIn[0].alpha - 0.5) < 1e-12);
+
+    // Full hold (t = 5.0 s) -> alpha = 1.0, exact anchor & exact screen-space leader endpoint at fixedCam
+    const holdVis = evaluateAnnotations(seqDoc, 5.0, { camera: fixedCam, viewport, partCenters });
+    assert.equal(holdVis.length, 1);
+    const callout = holdVis[0];
+    assert.equal(callout.id, "check_latch_callout");
+    assert.equal(callout.text, "Check latch");
+    assert.equal(callout.subtext, "hidden in the assembled view");
+    assert.equal(callout.alpha, 1.0);
+    assert.equal(callout.anchors.length, 1);
+    assert.equal(callout.anchors[0].partId, "check_latch");
+
+    const expectedScreen = projectWorldPointToScreen(latchCenterGltf, fixedCam, viewport);
+    assert.ok(expectedScreen !== null);
+    const [ax, ay] = callout.anchors[0].screen;
+    assert.ok(Math.abs(ax - expectedScreen[0]) < 1e-9, `leader x mismatch: ${ax} vs ${expectedScreen[0]}`);
+    assert.ok(Math.abs(ay - expectedScreen[1]) < 1e-9, `leader y mismatch: ${ay} vs ${expectedScreen[1]}`);
+    assert.ok(ax > 0 && ax < viewport.width && ay > 0 && ay < viewport.height, `leader endpoint out of viewport: [${ax}, ${ay}]`);
+    assert.ok(Math.abs(callout.labelPos[0] - 0.64 * viewport.width) < 1e-9);
+    assert.ok(Math.abs(callout.labelPos[1] - 0.62 * viewport.height) < 1e-9);
+    assert.equal(callout.onRight, true);
+
+    // Fade-out midpoint (5.8 - 0.125 = 5.675 s) -> smoothstep(0.5) = 0.5 exact
+    const fadeOut = evaluateAnnotations(seqDoc, 5.675, { camera: fixedCam, viewport, partCenters });
+    assert.equal(fadeOut.length, 1);
+    assert.ok(Math.abs(fadeOut[0].alpha - 0.5) < 1e-12);
   });
 });

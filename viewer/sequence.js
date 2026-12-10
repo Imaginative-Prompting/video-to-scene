@@ -123,3 +123,156 @@ export function evaluateSequence(seq, getTrackDuration, t) {
     camera,
   };
 }
+
+/**
+ * Evaluate the smoothstep visibility alpha in [0, 1] of one timed callout annotation at `tEff`.
+ * Returns 0 outside `[start, end]` or below the visibility threshold (0.01).
+ *
+ * @param {{ start?: number, end?: number, fade?: number }} anno
+ * @param {number} tEff
+ * @param {number} duration
+ * @returns {number}
+ */
+export function annotationAlpha(anno, tEff, duration) {
+  const t0 = Number(anno?.start ?? 0);
+  const t1 = Number(anno?.end ?? duration);
+  const fade = Math.max(0.01, Number(anno?.fade ?? 0.35));
+  if (tEff < t0 || tEff > t1) return 0;
+  let alpha = 1.0;
+  if (tEff - t0 < fade) alpha = (tEff - t0) / fade;
+  else if (t1 - tEff < fade) alpha = (t1 - tEff) / fade;
+  alpha = alpha * alpha * (3 - 2 * alpha);
+  return alpha <= 0.01 ? 0 : alpha;
+}
+
+/**
+ * Pure pinhole projection of a 3D world point (glTF Y-up) to 2D viewport pixel coordinates,
+ * matching a three.js `PerspectiveCamera` with up = [0, 1, 0] looking at `camera.target`.
+ * Returns `null` if the point lies on or behind the camera plane.
+ *
+ * @param {[number,number,number]} point
+ * @param {{ pos: [number,number,number], target: [number,number,number], fov?: number }} camera
+ * @param {{ width: number, height: number }} viewport
+ * @returns {[number, number] | null}
+ */
+export function projectWorldPointToScreen(point, camera, viewport) {
+  const w = Number(viewport.width);
+  const h = Number(viewport.height);
+  if (!(w > 0 && h > 0)) return null;
+
+  let fx = camera.target[0] - camera.pos[0];
+  let fy = camera.target[1] - camera.pos[1];
+  let fz = camera.target[2] - camera.pos[2];
+  const fLen = Math.hypot(fx, fy, fz);
+  if (fLen < 1e-12) return null;
+  fx /= fLen; fy /= fLen; fz /= fLen;
+
+  // r = normalize(f x up) where up = (0, 1, 0) -> (-fz, 0, fx)
+  let rx = -fz;
+  let ry = 0;
+  let rz = fx;
+  const rLen = Math.hypot(rx, ry, rz);
+  if (rLen < 1e-9) {
+    rx = 1; ry = 0; rz = 0;
+  } else {
+    rx /= rLen; rz /= rLen;
+  }
+
+  // u = r x f
+  const ux = ry * fz - rz * fy;
+  const uy = rz * fx - rx * fz;
+  const uz = rx * fy - ry * fx;
+
+  const dx = point[0] - camera.pos[0];
+  const dy = point[1] - camera.pos[1];
+  const dz = point[2] - camera.pos[2];
+
+  const cx = dx * rx + dy * ry + dz * rz;
+  const cy = dx * ux + dy * uy + dz * uz;
+  const cz = dx * fx + dy * fy + dz * fz;
+  if (cz <= 1e-6) return null;
+
+  const fovDeg = Number(camera.fov ?? 34);
+  const tanHalfY = Math.tan((fovDeg * Math.PI) / 360);
+  const tanHalfX = tanHalfY * (w / h);
+  const ndcX = cx / (cz * tanHalfX);
+  const ndcY = cy / (cz * tanHalfY);
+  return [(ndcX * 0.5 + 0.5) * w, (-ndcY * 0.5 + 0.5) * h];
+}
+
+/**
+ * Pure deterministic evaluation of a sequence's timed callout annotations at wall time `t`,
+ * computing each visible callout's alpha, anchor screen-space leader endpoints, and label pill coordinates.
+ *
+ * @param {any} seq
+ * @param {number} t
+ * @param {{
+ *   camera: { pos: [number,number,number], target: [number,number,number], fov?: number },
+ *   viewport: { width: number, height: number },
+ *   partCenters: Record<string, [number,number,number]>,
+ *   reverse?: boolean
+ * }} opts
+ * @returns {Array<{
+ *   id: string,
+ *   text: string,
+ *   subtext: string | null,
+ *   alpha: number,
+ *   anchors: Array<{ partId: string, world: [number,number,number], screen: [number,number] }>,
+ *   labelPos: [number,number],
+ *   onRight: boolean,
+ *   kneeX: number
+ * }>}
+ */
+export function evaluateAnnotations(seq, t, opts) {
+  const annos = seq && Array.isArray(seq.annotations) ? seq.annotations : null;
+  if (!annos || annos.length === 0 || !opts?.camera || !opts?.viewport) return [];
+
+  const dur = Math.max(sequenceDuration(seq), 1e-6);
+  const tEff = opts.reverse ? dur - clamp(Number(t) || 0, 0, dur) : Number(t) || 0;
+  const w = Number(opts.viewport.width);
+  const h = Number(opts.viewport.height);
+  const uiScale = Math.max(1, h / 1080);
+  const centers = opts.partCenters || {};
+  const visible = [];
+
+  for (const a of annos) {
+    const alpha = annotationAlpha(a, tEff, dur);
+    if (alpha <= 0) continue;
+
+    const targets = Array.isArray(a.targets) ? a.targets : (a.target ? [a.target] : []);
+    const anchors = [];
+    for (const pid of targets) {
+      const base = centers[pid];
+      if (!base) continue;
+      /** @type {[number,number,number]} */
+      const world = [
+        base[0] + Number(a.anchorOffset?.[0] || 0),
+        base[1] + Number(a.anchorOffset?.[1] || 0),
+        base[2] + Number(a.anchorOffset?.[2] || 0),
+      ];
+      const screen = projectWorldPointToScreen(world, opts.camera, opts.viewport);
+      if (!screen) continue;
+      anchors.push({ partId: String(pid), world, screen });
+    }
+    if (anchors.length === 0) continue;
+
+    const mx = anchors.reduce((s, p) => s + p.screen[0], 0) / anchors.length;
+    const my = anchors.reduce((s, p) => s + p.screen[1], 0) / anchors.length;
+    const lx = Array.isArray(a.screenPos) ? Number(a.screenPos[0]) * w : mx + Number(a.offsetPx?.[0] ?? 180) * uiScale;
+    const ly = Array.isArray(a.screenPos) ? Number(a.screenPos[1]) * h : my + Number(a.offsetPx?.[1] ?? 0) * uiScale;
+    const onRight = lx >= mx;
+    const kneeX = onRight ? lx - 18 * uiScale : lx + 18 * uiScale;
+
+    visible.push({
+      id: String(a.id || ""),
+      text: String(a.text || ""),
+      subtext: a.subtext ? String(a.subtext) : null,
+      alpha,
+      anchors,
+      labelPos: /** @type {[number,number]} */ ([lx, ly]),
+      onRight,
+      kneeX,
+    });
+  }
+  return visible;
+}
