@@ -817,3 +817,185 @@ def test_pin_cap_parallax_and_exact_depth_homography() -> None:
     assert float(np.max(np.abs(err_warp_img))) <= 0.25, f"max warp error {np.max(np.abs(err_warp_img)):.3f} mm > 0.25 mm bar"
     slope_res = float(np.polyfit(slopes_img, res_proj_img, 1)[0])
     assert abs(slope_res) <= 0.25, f"residual parallax slope {slope_res:.3f} mm > 0.25 mm bar"
+
+
+def test_clearance_audit_radii_wall_directions_and_unseen_modes():
+    """Synthetic bars (written before running):
+      - Channel width 4.60 mm (x in [-2.30, +2.30], y in [-10.0, +10.0]) with an UNSEEN patch in y in [10.0, 15.0].
+      - Exact clearance EDT agrees with analytical distance-to-wall to <= 0.12 mm.
+      - Wall direction classifier identifies 'left', 'right', 'bottom' accurately.
+      - Eroded in-channel share matches exact expected fractions at r = 0.0, 1.0, 1.7, 2.5 mm for both
+        unseen_as_free=False (unseen is wall) and unseen_as_free=True (unseen is free).
+    """
+    from v2s.planar import (
+        CHANNEL,
+        UNSEEN,
+        WALL,
+        ChannelMap,
+        FollowerObservation,
+        audit_follower_clearance,
+        channel_clearance_edt,
+        wall_direction_from_edt,
+    )
+
+    mm_px = 0.1
+    # Raster spans x in [-10, +10] mm, y in [-15, +20] mm
+    w, h = 200, 350
+    ox, oy = -10.0, 20.0
+    lbl = np.full((h, w), WALL, dtype=np.uint8)
+    yy, xx = np.mgrid[0:h, 0:w]
+    xmm = ox + xx * mm_px
+    ymm = oy - yy * mm_px
+    lbl[(xmm >= -2.3) & (xmm <= 2.3) & (ymm >= -10.0) & (ymm <= 10.0)] = CHANNEL
+    lbl[(xmm >= -2.3) & (xmm <= 2.3) & (ymm > 10.0) & (ymm <= 15.0)] = UNSEEN
+
+    cm = ChannelMap(layer_id="layer_a", labels=lbl, origin_mm=(ox, oy), mm_per_px=mm_px)
+    dt_wall = channel_clearance_edt(lbl, mm_px, unseen_as_free=False)
+    dt_free = channel_clearance_edt(lbl, mm_px, unseen_as_free=True)
+
+    # Check exact analytical distance at center (0, 0) -> 2.30 mm; near right wall (+1.4, 0) -> 0.90 mm
+    def rc(x: float, y: float) -> tuple[int, int]:
+        return int(round((oy - y) / mm_px)), int(round((x - ox) / mm_px))
+
+    assert abs(dt_wall[rc(0.0, 0.0)] - 2.30) <= 0.12
+    assert abs(dt_wall[rc(1.4, 0.0)] - 0.90) <= 0.12
+    assert wall_direction_from_edt(dt_wall, *rc(1.4, 0.0)) == "right"
+    assert wall_direction_from_edt(dt_wall, *rc(-1.4, 0.0)) == "left"
+    assert wall_direction_from_edt(dt_wall, *rc(0.0, -9.2)) == "bottom"
+    # In the UNSEEN patch (0, 12.5): clearance is 0 under unseen_as_free=False, ~2.30 mm under unseen_as_free=True
+    assert dt_wall[rc(0.0, 12.5)] == 0.0
+    assert abs(dt_free[rc(0.0, 12.5)] - 2.30) <= 0.12
+
+    obs = [
+        FollowerObservation("c1", 0, "f1", "layer_a", x_mm=0.0, y_mm=0.0),      # clr ~2.30 mm (in at 0, 1.0, 1.7)
+        FollowerObservation("c1", 1, "f1", "layer_a", x_mm=1.1, y_mm=0.0),      # clr ~1.20 mm (in at 0, 1.0; out at 1.7)
+        FollowerObservation("c1", 2, "f1", "layer_a", x_mm=1.6, y_mm=0.0),      # clr ~0.70 mm (in at 0; out at 1.0, 1.7)
+        FollowerObservation("c1", 3, "f2", "layer_a", x_mm=0.0, y_mm=12.5),     # UNSEEN patch
+    ]
+    rep_wall = audit_follower_clearance(obs, {"layer_a": cm}, radii_mm=(0.0, 1.0, 1.7, 2.5), eval_radius_mm=1.7,
+                                        intrusion_threshold_mm=0.62, unseen_as_free=False)
+    rep_free = audit_follower_clearance(obs, {"layer_a": cm}, radii_mm=(0.0, 1.0, 1.7, 2.5), eval_radius_mm=1.7,
+                                        intrusion_threshold_mm=0.62, unseen_as_free=True)
+
+    assert rep_wall.in_channel_by_radius["1.70"]["f1"] == 33.33
+    assert rep_wall.in_channel_by_radius["1.70"]["f2"] == 0.0
+    assert rep_wall.in_channel_by_radius["1.70"]["all"] == 25.0
+    assert rep_free.in_channel_by_radius["1.70"]["f2"] == 100.0
+    assert rep_free.in_channel_by_radius["1.70"]["all"] == 50.0
+    assert rep_wall.in_channel_by_radius["2.50"]["all"] == 0.0
+    # At r=1.70, intrusion > 0.62 occurs for obs #2 (clr=0.70, intr=1.00) and obs #3 (unseen=wall -> clr=0, intr=1.70)
+    assert rep_wall.n_misses_above_threshold == 2
+    assert rep_free.n_misses_above_threshold == 1
+
+
+def test_clearance_audit_per_frame_reasons_sharpness_and_unexplained():
+    """Synthetic bars (written before running):
+      - local_box_sharpness drops by > 5x on a Gaussian-blurred synthetic follower image vs a sharp image.
+      - On a 120-frame sequence with injected > 0.62 mm misses of known causes (blur, rim-only blur,
+        occluder, motion, view_angle, low_score, and 5 genuinely clean unexplained misses):
+          * exact counts_by_primary_reason recover blur=10, occluder=3, motion=5, view_angle=4, low_score=3,
+            unexplained=9 (5 clean + 4 rim-only blur when judging by inner box only);
+          * exact counts_by_primary_reason_with_rim recover blur_rim=4 and unexplained=5 exactly;
+          * every miss row reports percentiles in [0, 100] and serializes cleanly via to_dict().
+    """
+    import json
+    from v2s.planar import (
+        CHANNEL,
+        WALL,
+        ChannelMap,
+        FollowerObservation,
+        audit_follower_clearance,
+        local_box_sharpness,
+    )
+
+    # 1. Verify local_box_sharpness on sharp vs blurred synthetic image
+    img_sharp = np.full((240, 240, 3), 120, dtype=np.uint8)
+    cv2.circle(img_sharp, (120, 120), 28, (235, 235, 235), -1)
+    cv2.circle(img_sharp, (120, 120), 28, (30, 30, 30), 3)
+    cv2.line(img_sharp, (105, 120), (135, 120), (40, 40, 40), 2)
+    img_blur = cv2.GaussianBlur(img_sharp, (15, 15), 4.0)
+    H_scale = np.array([[5.0, 0.0, 120.0], [0.0, -5.0, 120.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    sh_sharp = local_box_sharpness(img_sharp, H_scale, 0.0, 0.0, box_mm=8.0)
+    sh_blur = local_box_sharpness(img_blur, H_scale, 0.0, 0.0, box_mm=8.0)
+    assert sh_sharp > 5.0 * sh_blur and sh_blur > 0.0, f"sharpness drop too weak: {sh_sharp:.1f} vs {sh_blur:.1f}"
+
+    # 2. Build a 120-frame sequence on a 4.60 mm channel (r_eval = 1.70 mm; x=1.55 -> clr=0.75, intr=0.95 > 0.62)
+    mm_px = 0.1
+    lbl = np.full((200, 200), WALL, dtype=np.uint8)
+    ox, oy = -10.0, 10.0
+    yy, xx = np.mgrid[0:200, 0:200]
+    xmm = ox + xx * mm_px
+    lbl[(xmm >= -2.3) & (xmm <= 2.3)] = CHANNEL
+    cm = ChannelMap("layer_x", lbl, (ox, oy), mm_px)
+
+    rng = np.random.default_rng(7)
+    obs: list[FollowerObservation] = []
+    # 86 clean in-channel baseline observations
+    for k in range(86):
+        obs.append(
+            FollowerObservation(
+                clip="seq", ordinal=k, follower_id="p0", layer_id="layer_x",
+                x_mm=float(rng.uniform(-0.3, 0.3)), y_mm=0.0,
+                score=float(rng.uniform(0.88, 0.98)),
+                view_angle_deg=float(rng.uniform(2.0, 6.0)),
+                sharpness_inner=float(rng.uniform(180.0, 320.0)),
+                sharpness_rim=float(rng.uniform(220.0, 360.0)),
+                prev_follower_disp_mm=float(rng.uniform(0.01, 0.08)),
+                prev_layer_disp_mm=float(rng.uniform(0.01, 0.10)),
+                occluder_frac=0.01,
+            )
+        )
+
+    def _add_miss(oid: int, **kw):
+        base = dict(
+            clip="seq", ordinal=oid, follower_id="p0", layer_id="layer_x",
+            x_mm=1.55, y_mm=0.0, score=0.94, view_angle_deg=4.0,
+            sharpness_inner=260.0, sharpness_rim=300.0,
+            prev_follower_disp_mm=0.04, prev_layer_disp_mm=0.05, occluder_frac=0.01,
+        )
+        base.update(kw)
+        obs.append(FollowerObservation(**base))
+
+    oid = 100
+    for _ in range(10):  # 10 inner-box blur misses
+        _add_miss(oid, sharpness_inner=45.0, sharpness_rim=55.0); oid += 1
+    for _ in range(4):   # 4 specular-interior-glint rim-only blur misses
+        _add_miss(oid, sharpness_inner=280.0, sharpness_rim=60.0); oid += 1
+    for _ in range(3):   # 3 occluder misses
+        _add_miss(oid, occluder_frac=0.22); oid += 1
+    for _ in range(5):   # 5 fast-motion misses
+        _add_miss(oid, prev_follower_disp_mm=0.65, prev_layer_disp_mm=1.20); oid += 1
+    for _ in range(4):   # 4 oblique-view misses
+        _add_miss(oid, view_angle_deg=18.5); oid += 1
+    for _ in range(3):   # 3 low-score misses
+        _add_miss(oid, score=0.52); oid += 1
+    for _ in range(5):   # 5 genuinely clean, sharp, frontal, stationary unexplained misses
+        _add_miss(oid); oid += 1
+
+    rep = audit_follower_clearance(obs, {"layer_x": cm}, radii_mm=(0.0, 1.0, 1.7),
+                                   eval_radius_mm=1.7, intrusion_threshold_mm=0.62)
+    assert rep.n_total == 120
+    assert rep.n_misses_above_threshold == 34
+    assert rep.counts_by_primary_reason == {
+        "blur": 10,
+        "occluder": 3,
+        "motion": 5,
+        "view_angle": 4,
+        "low_score": 3,
+        "unexplained": 9,  # 5 clean + 4 rim-only blur
+    }
+    assert rep.counts_by_primary_reason_with_rim == {
+        "blur": 10,
+        "blur_rim": 4,
+        "occluder": 3,
+        "motion": 5,
+        "view_angle": 4,
+        "low_score": 3,
+        "unexplained": 5,
+    }
+    assert all(m.wall_direction == "right" for m in rep.misses)
+    assert all(0.0 <= m.score_pct <= 100.0 and 0.0 <= m.view_angle_pct <= 100.0 for m in rep.misses)
+    # Verify JSON round-trip
+    d = json.loads(json.dumps(rep.to_dict()))
+    assert d["counts_by_primary_reason_with_rim"]["unexplained"] == 5
+    assert len(d["misses"]) == 34
