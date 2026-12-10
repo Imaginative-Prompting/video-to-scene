@@ -47,50 +47,471 @@ function worldToGltfVec3(v) {
   return new THREE.Vector3(v[0], v[2], -v[1]);
 }
 
+/** Deterministic 32-bit string hash (FNV-1a). */
+function hashString(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+/** Deterministic 2D integer hash -> [0, 1). */
+function hash2(ix, iy, seed) {
+  let n = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041)) | 0;
+  n = ((n ^ (n >>> 13)) * 1274126177) | 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Smooth 2D value noise on a periodic tile of period (px, py). */
+function periodicNoise2(x, y, px, py, seed) {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = x - x0;
+  const fy = y - y0;
+  const u = fx * fx * (3 - 2 * fx);
+  const v = fy * fy * (3 - 2 * fy);
+  const ix0 = ((x0 % px) + px) % px;
+  const iy0 = ((y0 % py) + py) % py;
+  const ix1 = (ix0 + 1) % px;
+  const iy1 = (iy0 + 1) % py;
+  const a = hash2(ix0, iy0, seed);
+  const b = hash2(ix1, iy0, seed);
+  const c = hash2(ix0, iy1, seed);
+  const d = hash2(ix1, iy1, seed);
+  return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+}
+
+/** Cache of deterministic procedural textures keyed by (kind, rgb, seed). */
+const proceduralTexCache = new Map();
+
 /**
- * Derive calm studio PBR material properties from a part's metadata & RGB color.
+ * Deterministic subtle birch ply wood-grain CanvasTexture (sRGB, tileable, zero Math.random).
+ * @param {[number,number,number]} rgb
+ * @param {number} seed
+ */
+function getBirchGrainTexture(rgb, seed) {
+  const key = `birch:${rgb[0]},${rgb[1]},${rgb[2]}:${seed & 7}`;
+  if (proceduralTexCache.has(key)) return proceduralTexCache.get(key);
+
+  const size = 256;
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext("2d");
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const s = (seed & 7) + 17;
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const warp = periodicNoise2(u * 4, v * 4, 4, 4, s) * 0.45;
+      const rings = Math.sin((v * 14 + warp * 2.2) * Math.PI * 2) * 0.5 + 0.5;
+      const fine = periodicNoise2(u * 6, v * 48, 6, 48, s + 31);
+      const streak = periodicNoise2(u * 3, v * 20, 3, 20, s + 73);
+      const delta = (rings - 0.5) * 0.065 + (fine - 0.5) * 0.045 + (streak - 0.5) * 0.04;
+      const mulR = 1 + delta * 1.05;
+      const mulG = 1 + delta * 1.0;
+      const mulB = 1 + delta * 0.88;
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.max(0, Math.min(255, Math.round(rgb[0] * mulR)));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(rgb[1] * mulG)));
+      data[idx + 2] = Math.max(0, Math.min(255, Math.round(rgb[2] * mulB)));
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  proceduralTexCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Deterministic subtle laser-cut ply side-edge texture (layered ply striations + gentle char variation).
+ * @param {[number,number,number]} rgb
+ */
+function getLaserEdgeTexture(rgb) {
+  const key = `edge:${rgb[0]},${rgb[1]},${rgb[2]}`;
+  if (proceduralTexCache.has(key)) return proceduralTexCache.get(key);
+
+  const size = 128;
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext("2d");
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const plyBand = Math.sin(v * Math.PI * 6) * 0.06;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const n = periodicNoise2(u * 16, v * 16, 16, 16, 101) - 0.5;
+      const mul = 1 + plyBand + n * 0.08;
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.max(0, Math.min(255, Math.round(rgb[0] * mul)));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(rgb[1] * mul)));
+      data[idx + 2] = Math.max(0, Math.min(255, Math.round(rgb[2] * mul)));
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  proceduralTexCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Classify material kind from explicit `partInfo.material`, color, and part label.
+ * @param {any} partInfo
+ * @param {[number,number,number] | null} rgb
+ */
+function classifyMaterialKind(partInfo, rgb) {
+  if (typeof partInfo?.material === "string" && partInfo.material.trim()) {
+    return partInfo.material.trim().toLowerCase();
+  }
+  const label = `${partInfo?.id ?? ""} ${partInfo?.name ?? ""} ${partInfo?.how ?? ""}`.toLowerCase();
+  if (/\b(acrylic|glass|clear|window)\b/.test(label)) return "acrylic";
+  if (/\b(pin|rivet|steel|bolt|screw|metal|iron|chain)\b/.test(label)) return "steel";
+  if (rgb && rgb[0] < 55 && rgb[1] < 55 && rgb[2] < 55 && Math.max(...rgb) - Math.min(...rgb) < 18) {
+    return "matte_black";
+  }
+  if (/\b(ply|birch|maze|check|spacer)\b/.test(label)) return "birch_ply";
+  if (/\b(frame|paint|shackle|maroon|red|disc|putter)\b/.test(label)) return "painted_wood";
+  if (/\b(wood|timber|beam|spoke|wheel|vane|plank|sail)\b/.test(label)) return "wood";
+  if (rgb && rgb[0] > 140 && rgb[1] > 115 && rgb[0] >= rgb[1] && rgb[1] >= rgb[2]) {
+    return "birch_ply";
+  }
+  return "default";
+}
+
+/**
+ * Derive studio PBR material(s) from part metadata & footage-sampled sRGB color.
  * @param {any} partInfo
  * @param {THREE.Color | null} fallbackColor
  */
-function buildPartMaterial(partInfo, fallbackColor) {
-  const rgb = partInfo?.color;
+function buildPartMaterials(partInfo, fallbackColor) {
+  /** @type {[number,number,number] | null} */
+  let rgb = Array.isArray(partInfo?.color) && partInfo.color.length >= 3
+    ? [Number(partInfo.color[0]), Number(partInfo.color[1]), Number(partInfo.color[2])]
+    : null;
+
   const col = new THREE.Color();
   if (rgb) {
     col.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
   } else if (fallbackColor) {
     col.copy(fallbackColor);
+    const s = fallbackColor.clone();
+    rgb = [Math.round(s.r * 255), Math.round(s.g * 255), Math.round(s.b * 255)];
   } else {
-    col.setRGB(0.76, 0.74, 0.70, THREE.SRGBColorSpace);
+    rgb = [194, 188, 178];
+    col.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
   }
 
-  const label = `${partInfo?.id ?? ""} ${partInfo?.name ?? ""} ${partInfo?.how ?? ""}`.toLowerCase();
+  const kind = classifyMaterialKind(partInfo, rgb);
+  const seed = hashString(String(partInfo?.id || partInfo?.name || "part"));
+
   let roughness = 0.62;
-  let metalness = 0.04;
+  let metalness = 0.02;
+  let envMapIntensity = 0.55;
+  let map = null;
+  let transparent = false;
+  let opacity = typeof partInfo?.opacity === "number" ? partInfo.opacity : 1.0;
 
-  if (/\b(pin|rivet|steel|bolt|shaft|axle|chain|pole|band|rim|hub|metal|iron)\b/.test(label)) {
-    roughness = 0.28;
-    metalness = 0.80;
-  } else if (/\b(black|plate|back)\b/.test(label) && rgb && rgb[0] < 80 && rgb[1] < 80 && rgb[2] < 80) {
-    roughness = 0.48;
-    metalness = 0.06;
-  } else if (/\b(ply|birch|maze|check|wood|beam|spoke|wheel)\b/.test(label)) {
-    roughness = 0.72;
+  if (kind === "steel" || kind === "metal") {
+    roughness = 0.22;
+    metalness = 0.90;
+    envMapIntensity = 1.35;
+  } else if (kind === "matte_black") {
+    roughness = 0.92;
     metalness = 0.0;
-  } else if (/\b(frame|red|paint|shackle|disc|putter)\b/.test(label)) {
-    roughness = 0.52;
-    metalness = 0.03;
+    envMapIntensity = 0.14;
+  } else if (kind === "birch_ply" || kind === "wood") {
+    roughness = 0.80;
+    metalness = 0.0;
+    envMapIntensity = 0.16;
+    map = getBirchGrainTexture(rgb, seed);
+    col.setRGB(1, 1, 1);
+  } else if (kind === "painted_wood") {
+    roughness = 0.68;
+    metalness = 0.0;
+    envMapIntensity = 0.14;
+  } else if (kind === "acrylic") {
+    roughness = 0.14;
+    metalness = 0.05;
+    envMapIntensity = 1.0;
+    if (typeof partInfo?.opacity !== "number") opacity = 0.88;
+    transparent = opacity < 0.99;
   }
 
-  return new THREE.MeshStandardMaterial({
+  if (typeof partInfo?.roughness === "number") roughness = partInfo.roughness;
+  if (typeof partInfo?.metalness === "number") metalness = partInfo.metalness;
+  if (opacity < 0.99) transparent = true;
+
+  const faceMat = new THREE.MeshStandardMaterial({
     color: col,
+    map,
     roughness,
     metalness,
-    envMapIntensity: 0.55,
+    envMapIntensity,
+    transparent,
+    opacity,
+    vertexColors: true,
   });
+
+  let edgeMat = null;
+  if (Array.isArray(partInfo?.edge_color) && partInfo.edge_color.length >= 3) {
+    const ec = /** @type {[number,number,number]} */ ([
+      Number(partInfo.edge_color[0]),
+      Number(partInfo.edge_color[1]),
+      Number(partInfo.edge_color[2]),
+    ]);
+    edgeMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(1, 1, 1),
+      map: getLaserEdgeTexture(ec),
+      roughness: 0.84,
+      metalness: 0.0,
+      envMapIntensity: 0.25,
+      vertexColors: true,
+    });
+  } else if (kind === "birch_ply" || kind === "painted_wood") {
+    const ec = /** @type {[number,number,number]} */ (
+      kind === "birch_ply"
+        ? [Math.round(rgb[0] * 0.50), Math.round(rgb[1] * 0.36), Math.round(rgb[2] * 0.28)]
+        : [Math.round(rgb[0] * 0.62), Math.round(rgb[1] * 0.48), Math.round(rgb[2] * 0.42)]
+    );
+    edgeMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(1, 1, 1),
+      map: getLaserEdgeTexture(ec),
+      roughness: 0.84,
+      metalness: 0.0,
+      envMapIntensity: 0.25,
+      vertexColors: true,
+    });
+  }
+
+  return { faceMat, edgeMat, kind };
+}
+
+/**
+ * Prepare geometry for deterministic planar UVs (when missing) and split flat laser-cut ply
+ * triangles into face group (0: |ny| >= 0.55) vs side-edge group (1: |ny| < 0.55).
+ * @param {THREE.Mesh} mesh
+ * @param {THREE.MeshStandardMaterial} faceMat
+ * @param {THREE.MeshStandardMaterial | null} edgeMat
+ * @param {boolean} forceEdgeSplit
+ */
+function configureMeshMaterialsAndUVs(mesh, faceMat, edgeMat, forceEdgeSplit) {
+  let geom = mesh.geometry;
+  if (!geom || !geom.getAttribute("position")) {
+    mesh.material = faceMat;
+    return;
+  }
+  geom.computeBoundingBox();
+  const bb = geom.boundingBox;
+  const sx = bb.max.x - bb.min.x;
+  const sy = bb.max.y - bb.min.y;
+  const sz = bb.max.z - bb.min.z;
+  const maxHoriz = Math.max(sx, sz, 1e-4);
+  const isFlatPly = sy > 1e-5 && sy < maxHoriz * 0.28;
+  const doEdgeSplit = Boolean(edgeMat && (forceEdgeSplit || isFlatPly));
+
+  if (doEdgeSplit) {
+    if (geom.index) geom = geom.toNonIndexed();
+    geom.computeVertexNormals();
+    const pos = geom.getAttribute("position");
+    const nrm = geom.getAttribute("normal");
+    const triCount = Math.floor(pos.count / 3);
+    const faceIdx = [];
+    const edgeIdx = [];
+    const vA = new THREE.Vector3();
+    const vB = new THREE.Vector3();
+    const vC = new THREE.Vector3();
+    const e1 = new THREE.Vector3();
+    const e2 = new THREE.Vector3();
+    const fn = new THREE.Vector3();
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = t * 3;
+      vA.fromBufferAttribute(pos, i0);
+      vB.fromBufferAttribute(pos, i0 + 1);
+      vC.fromBufferAttribute(pos, i0 + 2);
+      e1.subVectors(vB, vA);
+      e2.subVectors(vC, vA);
+      fn.crossVectors(e1, e2);
+      const len = fn.length();
+      const ny = len > 1e-12 ? Math.abs(fn.y / len) : Math.abs(nrm.getY(i0));
+      if (ny >= 0.55) faceIdx.push(t);
+      else edgeIdx.push(t);
+    }
+
+    if (faceIdx.length > 0 && edgeIdx.length > 0) {
+      const totalV = (faceIdx.length + edgeIdx.length) * 3;
+      const newPos = new Float32Array(totalV * 3);
+      const newNrm = new Float32Array(totalV * 3);
+      const newUv = new Float32Array(totalV * 2);
+      const grainScale = Math.max(maxHoriz * 0.85, 0.04);
+      const edgeScale = Math.max(sy, 0.002);
+      let outV = 0;
+
+      const copyTri = (t, isEdge) => {
+        for (let k = 0; k < 3; k++) {
+          const si = t * 3 + k;
+          const px = pos.getX(si), py = pos.getY(si), pz = pos.getZ(si);
+          newPos[outV * 3] = px;
+          newPos[outV * 3 + 1] = py;
+          newPos[outV * 3 + 2] = pz;
+          newNrm[outV * 3] = nrm.getX(si);
+          newNrm[outV * 3 + 1] = nrm.getY(si);
+          newNrm[outV * 3 + 2] = nrm.getZ(si);
+          if (isEdge) {
+            newUv[outV * 2] = (px + pz) / (edgeScale * 4);
+            newUv[outV * 2 + 1] = (py - bb.min.y) / edgeScale;
+          } else {
+            newUv[outV * 2] = (px - bb.min.x) / grainScale;
+            newUv[outV * 2 + 1] = (pz - bb.min.z) / grainScale;
+          }
+          outV++;
+        }
+      };
+
+      for (const t of faceIdx) copyTri(t, false);
+      const edgeStart = outV;
+      for (const t of edgeIdx) copyTri(t, true);
+
+      const splitGeom = new THREE.BufferGeometry();
+      splitGeom.setAttribute("position", new THREE.BufferAttribute(newPos, 3));
+      splitGeom.setAttribute("normal", new THREE.BufferAttribute(newNrm, 3));
+      splitGeom.setAttribute("uv", new THREE.BufferAttribute(newUv, 2));
+      splitGeom.clearGroups();
+      splitGeom.addGroup(0, edgeStart, 0);
+      splitGeom.addGroup(edgeStart, outV - edgeStart, 1);
+      mesh.geometry = splitGeom;
+      mesh.material = [faceMat, edgeMat];
+      return;
+    }
+  }
+
+  if (!geom.getAttribute("uv")) {
+    const pos = geom.getAttribute("position");
+    const uvs = new Float32Array(pos.count * 2);
+    const scale = Math.max(maxHoriz * 0.85, 0.04);
+    for (let i = 0; i < pos.count; i++) {
+      uvs[i * 2] = (pos.getX(i) - bb.min.x) / scale;
+      uvs[i * 2 + 1] = (pos.getZ(i) - bb.min.z) / scale;
+    }
+    geom.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  }
+  mesh.geometry = geom;
+  mesh.material = faceMat;
+}
+
+/**
+ * Deterministic per-vertex Ambient Occlusion baked at load time (ground contact + inter-ply
+ * stacking occlusion + interior slot/hole cavity shading). Purely analytical, 100% bit-exact.
+ * @param {number} groundY
+ * @param {number} modelRadius
+ */
+function bakeDeterministicAO(groundY, modelRadius) {
+  scene.updateMatrixWorld(true);
+  const partBoxes = [];
+  for (const [pid, entry] of state.partNodes.entries()) {
+    const b = new THREE.Box3().setFromObject(entry.node);
+    if (!b.isEmpty()) partBoxes.push({ pid, box: b });
+  }
+  const margin = modelRadius * 0.015;
+  const stackDecay = Math.max(modelRadius * 0.075, 0.004);
+  const groundDecay = Math.max(modelRadius * 0.055, 0.003);
+  const vW = new THREE.Vector3();
+  const nW = new THREE.Vector3();
+  const normMat = new THREE.Matrix3();
+
+  for (const [pid, entry] of state.partNodes.entries()) {
+    const selfBox = new THREE.Box3().setFromObject(entry.node);
+    const selfCx = 0.5 * (selfBox.min.x + selfBox.max.x);
+    const selfCz = 0.5 * (selfBox.min.z + selfBox.max.z);
+
+    for (const mesh of entry.meshes) {
+      const geom = mesh.geometry;
+      const pos = geom.getAttribute("position");
+      if (!pos) continue;
+      if (!geom.getAttribute("normal")) geom.computeVertexNormals();
+      const nrm = geom.getAttribute("normal");
+      normMat.getNormalMatrix(mesh.matrixWorld);
+
+      const colors = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        vW.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        nW.fromBufferAttribute(nrm, i).applyMatrix3(normMat).normalize();
+
+        let ao = 1.0;
+
+        // 1. Ground-plane contact occlusion
+        const dyGround = Math.max(0, vW.y - groundY);
+        const downFactor = Math.max(0, Math.min(1, 0.65 - nW.y * 0.65));
+        ao *= 1.0 - 0.34 * downFactor * Math.exp(-dyGround / groundDecay);
+
+        // 2. Inter-part / stacking gap occlusion (darkens gaps between stacked plies & overhangs)
+        let stackOcc = 0.0;
+        for (const other of partBoxes) {
+          if (other.pid === pid) continue;
+          const ob = other.box;
+          if (
+            vW.x < ob.min.x - margin || vW.x > ob.max.x + margin ||
+            vW.z < ob.min.z - margin || vW.z > ob.max.z + margin
+          ) {
+            continue;
+          }
+          const gapAbove = ob.min.y - vW.y;
+          if (gapAbove >= -0.001 && gapAbove < stackDecay * 4.0) {
+            const upWeight = 0.45 + 0.55 * Math.max(0, nW.y);
+            stackOcc = Math.max(stackOcc, 0.36 * upWeight * Math.exp(-Math.max(gapAbove, 0) / stackDecay));
+          }
+          const gapBelow = vW.y - ob.max.y;
+          if (gapBelow >= -0.001 && gapBelow < stackDecay * 3.0) {
+            const dnWeight = 0.45 + 0.55 * Math.max(0, -nW.y);
+            stackOcc = Math.max(stackOcc, 0.24 * dnWeight * Math.exp(-Math.max(gapBelow, 0) / stackDecay));
+          }
+        }
+        ao *= 1.0 - stackOcc;
+
+        // 3. Interior cutout / cavity micro-occlusion
+        if (Math.abs(nW.y) < 0.5) {
+          const toCenterX = selfCx - vW.x;
+          const toCenterZ = selfCz - vW.z;
+          const cLen = Math.hypot(toCenterX, toCenterZ);
+          if (cLen > 1e-5) {
+            const inward = (nW.x * toCenterX + nW.z * toCenterZ) / cLen;
+            if (inward > 0.15) {
+              ao *= 1.0 - 0.14 * inward;
+            }
+          }
+        }
+
+        ao = Math.max(0.46, Math.min(1.0, ao));
+        colors[i * 3] = ao;
+        colors[i * 3 + 1] = ao;
+        colors[i * 3 + 2] = ao;
+      }
+      geom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    }
+  }
 }
 
 // =====================================================================
-// Renderer & Calm Studio Setup
+// Renderer & Seamless Studio Cyclorama Setup
 // =====================================================================
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("viewport"));
@@ -103,13 +524,14 @@ const renderer = new THREE.WebGLRenderer({
 renderer.setPixelRatio(isCapture ? 1 : Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.96;
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMappingExposure = 0.95;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.VSMShadowMap;
 
+const STUDIO_BG = 0xebe7df;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xe6e2d9);
+scene.background = new THREE.Color(STUDIO_BG);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -121,41 +543,43 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 
-// Studio lighting: soft key + cool fill + rim + hemisphere
-const hemiLight = new THREE.HemisphereLight(0xfaf8f2, 0xd8d3c8, 0.75);
+// Studio lighting: calibrated hemisphere + warm 3/4 softbox key + soft overhead stacking shadow + gentle fill + rim
+const hemiLight = new THREE.HemisphereLight(0xfbf8f2, 0xd4cec2, 0.34);
 scene.add(hemiLight);
 
-const keyLight = new THREE.DirectionalLight(0xfff9f0, 1.85);
+const keyLight = new THREE.DirectionalLight(0xfff8ee, 1.25);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(2048, 2048);
-keyLight.shadow.bias = -0.0004;
-keyLight.shadow.normalBias = 0.012;
-keyLight.shadow.radius = 3;
+keyLight.shadow.bias = -0.0002;
+keyLight.shadow.normalBias = 0.0004;
+keyLight.shadow.radius = 5.0;
+keyLight.shadow.blurSamples = 16;
 scene.add(keyLight);
 scene.add(keyLight.target);
 
-const fillLight = new THREE.DirectionalLight(0xe6f0fa, 0.7);
+// Soft overhead softbox light: casts diffused grounding shadow directly underneath + dark shadows between stacked plies
+const overheadLight = new THREE.DirectionalLight(0xf8f5ee, 0.28);
+overheadLight.castShadow = true;
+overheadLight.shadow.mapSize.set(1024, 1024);
+overheadLight.shadow.bias = -0.00025;
+overheadLight.shadow.normalBias = 0.0004;
+overheadLight.shadow.radius = 8.0;
+overheadLight.shadow.blurSamples = 18;
+scene.add(overheadLight);
+scene.add(overheadLight.target);
+
+const fillLight = new THREE.DirectionalLight(0xe6effa, 0.28);
 scene.add(fillLight);
 
-const rimLight = new THREE.DirectionalLight(0xffffff, 0.45);
+const rimLight = new THREE.DirectionalLight(0xffffff, 0.28);
 scene.add(rimLight);
 
-// Soft studio ground plane with contact shadows
-const groundMat = new THREE.ShadowMaterial({ opacity: 0.26 });
+// Seamless cyclorama shadow catcher (exact background match everywhere outside soft contact shadow -> zero horizon line)
+const groundMat = new THREE.ShadowMaterial({ opacity: 0.38 });
 const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMat);
 groundMesh.rotation.x = -Math.PI / 2;
 groundMesh.receiveShadow = true;
 scene.add(groundMesh);
-
-const groundBaseMat = new THREE.MeshStandardMaterial({
-  color: 0xdcd7cd,
-  roughness: 0.94,
-  metalness: 0.0,
-});
-const groundBase = new THREE.Mesh(new THREE.CircleGeometry(1, 96), groundBaseMat);
-groundBase.rotation.x = -Math.PI / 2;
-groundBase.receiveShadow = false;
-scene.add(groundBase);
 
 // =====================================================================
 // Scene State
@@ -512,24 +936,41 @@ function fitStudioToScene() {
   state.modelRadius = r;
   state.modelCenter.copy(sphere.center);
 
-  // Place calm studio ground right under the model's lowest point
-  const groundY = box.min.y - r * 0.004;
-  groundMesh.position.set(sphere.center.x, groundY + 0.0005, sphere.center.z);
-  groundMesh.scale.set(r * 16, r * 16, 1);
-  groundBase.position.set(sphere.center.x, groundY, sphere.center.z);
-  groundBase.scale.set(r * 8, r * 8, 1);
+  // Place seamless cyclorama shadow catcher right under the model's lowest point
+  const groundY = box.min.y - r * 0.002;
+  groundMesh.position.set(sphere.center.x, groundY, sphere.center.z);
+  groundMesh.scale.set(r * 24, r * 24, 1);
 
-  // Fit directional key light and shadow camera tightly to model bounds
-  keyLight.position.set(sphere.center.x + r * 2.4, sphere.center.y + r * 3.4, sphere.center.z + r * 2.2);
+  // Bake deterministic inter-ply, contact, and cavity AO at assembled rest pose
+  if (state.partNodes.size > 0) {
+    bakeDeterministicAO(groundY, r);
+  }
+
+  // Fit directional key + soft overhead shadow cameras tightly to active scene bounds
+  const shadowSpan = r * 1.45;
+  const scaledNormalBias = Math.max(r * 0.0022, 0.0001);
+
+  keyLight.position.set(sphere.center.x + r * 2.3, sphere.center.y + r * 3.2, sphere.center.z + r * 2.1);
   keyLight.target.position.copy(sphere.center);
-  const sSpan = r * 2.4;
-  keyLight.shadow.camera.left = -sSpan;
-  keyLight.shadow.camera.right = sSpan;
-  keyLight.shadow.camera.top = sSpan;
-  keyLight.shadow.camera.bottom = -sSpan;
-  keyLight.shadow.camera.near = r * 0.2;
-  keyLight.shadow.camera.far = r * 12;
+  keyLight.shadow.normalBias = scaledNormalBias;
+  keyLight.shadow.camera.left = -shadowSpan;
+  keyLight.shadow.camera.right = shadowSpan;
+  keyLight.shadow.camera.top = shadowSpan;
+  keyLight.shadow.camera.bottom = -shadowSpan;
+  keyLight.shadow.camera.near = r * 0.3;
+  keyLight.shadow.camera.far = r * 10;
   keyLight.shadow.camera.updateProjectionMatrix();
+
+  overheadLight.position.set(sphere.center.x + r * 0.2, sphere.center.y + r * 3.8, sphere.center.z + r * 0.3);
+  overheadLight.target.position.copy(sphere.center);
+  overheadLight.shadow.normalBias = scaledNormalBias;
+  overheadLight.shadow.camera.left = -shadowSpan;
+  overheadLight.shadow.camera.right = shadowSpan;
+  overheadLight.shadow.camera.top = shadowSpan;
+  overheadLight.shadow.camera.bottom = -shadowSpan;
+  overheadLight.shadow.camera.near = r * 0.3;
+  overheadLight.shadow.camera.far = r * 10;
+  overheadLight.shadow.camera.updateProjectionMatrix();
 
   fillLight.position.set(sphere.center.x - r * 2.8, sphere.center.y + r * 1.4, sphere.center.z + r * 1.8);
   rimLight.position.set(sphere.center.x - r * 1.0, sphere.center.y + r * 2.2, sphere.center.z - r * 3.0);
@@ -538,11 +979,18 @@ function fitStudioToScene() {
   camera.far = Math.max(r * 60, 50);
   camera.updateProjectionMatrix();
 
+  const boxSizeVec = new THREE.Vector3();
+  box.getSize(boxSizeVec);
+  const boxCenterVec = new THREE.Vector3();
+  box.getCenter(boxCenterVec);
+
   if (!state.cameraPath) {
     state.cameraPath = buildDefaultCameraPath(
-      [sphere.center.x, sphere.center.y, sphere.center.z],
+      [boxCenterVec.x, boxCenterVec.y, boxCenterVec.z],
       r,
-      state.duration
+      state.duration,
+      [boxSizeVec.x, boxSizeVec.y, boxSizeVec.z],
+      camera.aspect
     );
   }
   const initCam = evaluateCameraPath(state.cameraPath, state.time);
@@ -638,11 +1086,15 @@ const inspHow = /** @type {HTMLDivElement} */ (document.getElementById("insp-how
 const inspDims = /** @type {HTMLDivElement} */ (document.getElementById("insp-dims"));
 
 function selectPart(partId) {
+  const setEmissive = (mesh, hex) => {
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      if (mat && "emissive" in mat) mat.emissive.setHex(hex);
+    }
+  };
   // Clear previous highlight
   if (state.selectedPartId && state.partNodes.has(state.selectedPartId)) {
-    for (const m of state.partNodes.get(state.selectedPartId).meshes) {
-      if (m.material && "emissive" in m.material) m.material.emissive.setHex(0x000000);
-    }
+    for (const m of state.partNodes.get(state.selectedPartId).meshes) setEmissive(m, 0x000000);
   }
   state.selectedPartId = partId;
   if (!partId || !state.partNodes.has(partId)) {
@@ -650,9 +1102,7 @@ function selectPart(partId) {
     return;
   }
   const entry = state.partNodes.get(partId);
-  for (const m of entry.meshes) {
-    if (m.material && "emissive" in m.material) m.material.emissive.setHex(0x003355);
-  }
+  for (const m of entry.meshes) setEmissive(m, 0x003355);
   const info = entry.info || {};
   inspName.textContent = info.name || partId;
   inspProv.textContent = info.provenance ? `provenance: ${info.provenance}` : `part:${partId}`;
@@ -777,7 +1227,9 @@ async function init() {
         obj.traverse((child) => {
           if (child instanceof THREE.Mesh) {
             const origColor = child.material && "color" in child.material ? child.material.color : null;
-            child.material = buildPartMaterial(info, origColor);
+            const { faceMat, edgeMat } = buildPartMaterials(info, origColor);
+            const forceSplit = Boolean(Array.isArray(info?.edge_color) && info.edge_color.length >= 3);
+            configureMeshMaterialsAndUVs(child, faceMat, edgeMat, forceSplit);
             child.castShadow = true;
             child.receiveShadow = true;
             child.userData.partId = pid;
@@ -888,6 +1340,8 @@ window.addEventListener("resize", () => {
       duration: state.duration,
       hasDynamicSim: state.hasDynamicSim,
       time: state.time,
+      toneMapping: "AgX",
+      outputColorSpace: "srgb",
     };
   },
 };
