@@ -152,4 +152,61 @@ describe("Kinematic joint track playback (solve, reverse to locked, exploded vie
     assert.ok(res.errors.some((e) => e.includes("unknown body id")));
     assert.ok(res.errors.some((e) => e.includes("activeTrack")));
   });
+
+  it("interpolates optional body scale between two keyframes and handles one-sided scale cases", () => {
+    /** @type {import("../src/tracks.js").TrackSpec} */
+    const scaleTrack = {
+      id: "scale_test",
+      interpolation: "linear",
+      keyframes: [
+        {
+          t: 0.0,
+          bodies: {
+            both: { pos: [0, 0, 0], scale: [1, 1, 1] },
+            left_only: { pos: [0, 0, 0], scale: [1, 2, 3] },
+            right_only: { pos: [0, 0, 0] },
+          },
+        },
+        {
+          t: 1.0,
+          bodies: {
+            both: { pos: [0, 0, 0.1], scale: [1, 1, 5] },
+            left_only: { pos: [0, 0, 0.1] },
+            right_only: { pos: [0, 0, 0.1], scale: [0, 0, 0] },
+          },
+        },
+      ],
+    };
+
+    // Exact endpoints (clamped cloneKeyframe path, non-aliasing)
+    const atStart = evaluateTrack(scaleTrack, 0.0);
+    assert.deepEqual(atStart.bodies.both.scale, [1, 1, 1]);
+    assert.deepEqual(atStart.bodies.left_only.scale, [1, 2, 3]);
+    assert.equal(atStart.bodies.right_only.scale, undefined);
+    atStart.bodies.both.scale[2] = 99;
+    assert.equal(scaleTrack.keyframes[0].bodies.both.scale[2], 1);
+
+    const atEnd = evaluateTrack(scaleTrack, 1.0);
+    assert.deepEqual(atEnd.bodies.both.scale, [1, 1, 5]);
+    assert.equal(atEnd.bodies.left_only.scale, undefined);
+    assert.deepEqual(atEnd.bodies.right_only.scale, [0, 0, 0]);
+
+    // Midpoint (t = 0.5): linear lerp when both present, one-sided fallback when only one keyframe defines scale
+    const atMid = evaluateTrack(scaleTrack, 0.5);
+    assert.deepEqual(atMid.bodies.both.scale, [1, 1, 3]);
+    assert.deepEqual(atMid.bodies.left_only.scale, [1, 2, 3]);
+    assert.deepEqual(atMid.bodies.right_only.scale, [0, 0, 0]);
+
+    // Quarter-point with smoothstep (u=0.25 -> a = 3/16 - 2/64 = 0.15625)
+    const smoothTrack = { ...scaleTrack, interpolation: /** @type {"smoothstep"} */ ("smoothstep") };
+    const atQ = evaluateTrack(smoothTrack, 0.25);
+    const aSmooth = 0.25 * 0.25 * (3 - 2 * 0.25);
+    assert.ok(Math.abs(atQ.bodies.both.scale[2] - (1 + aSmooth * 4)) < 1e-12);
+
+    // reverseTrack preserves body scale cleanly
+    const rev = reverseTrack(scaleTrack, "scale_rev");
+    assert.deepEqual(evaluateTrack(rev, 0.0).bodies.both.scale, [1, 1, 5]);
+    assert.deepEqual(evaluateTrack(rev, 0.5).bodies.both.scale, [1, 1, 3]);
+    assert.deepEqual(evaluateTrack(rev, 1.0).bodies.both.scale, [1, 1, 1]);
+  });
 });
