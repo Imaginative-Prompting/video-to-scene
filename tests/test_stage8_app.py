@@ -287,3 +287,118 @@ def test_color_gate_ciede2000_reference_and_bar(tmp_path):
     assert rep_orange["ok"] is False
     assert rep_orange["failed_parts"] == ["front"]
 
+
+def test_sequence_js_module_and_oneshot_builder(tmp_path):
+    """Verify viewer/sequence.js evaluation, build_oneshot_sequence smoothness, and packaging."""
+    from v2s.mechanism.tracks import build_oneshot_sequence
+
+    seq = build_oneshot_sequence(
+        center_gltf=[0.0, 0.01, 0.0],
+        box_size_gltf=[0.09, 0.018, 0.11],
+        duration=24.0,
+        fps=30,
+    )
+    assert seq["id"] == "oneshot"
+    assert seq["duration"] == 24.0
+    assert len(seq["segments"]) == 5
+    assert seq["segments"][0]["start"] == 0.0
+    assert seq["segments"][-1]["end"] == 24.0
+    assert seq["camera"]["interpolation"] == "catmullrom"
+    assert len(seq["camera"]["keyframes"]) >= 17
+
+    # Package with sequence.json and verify manifest includes sequence.json & sequence.js
+    s4_dir = tmp_path / "s4"
+    _build_tiny_ply_stack(s4_dir)
+    seq_path = tmp_path / "sequence.json"
+    seq_path.write_text(json.dumps(seq), encoding="utf-8")
+    app_dir = tmp_path / "app"
+    manifest = s08_stage.package_app(
+        app_dir,
+        scene_glb=s4_dir / "scene.glb",
+        parts_json=s4_dir / "parts.json",
+        mechanism_json=s4_dir / "mechanism.json",
+        sequence_json=seq_path,
+    )
+    assert "sequence.json" in manifest["files"]
+    assert "sequence.js" in manifest["files"]
+    assert (app_dir / "sequence.json").is_file()
+    assert (app_dir / "sequence.js").is_file()
+
+    # Exercise viewer/sequence.js in Node ESM: segment mapping, reverse, ease, continuous camera velocity
+    seq_js = (s08_stage.VIEWER_SRC / "sequence.js").resolve().as_uri()
+    script = f"""
+import {{ evaluateSequence, sequenceDuration }} from {json.dumps(seq_js)};
+const seq = {json.dumps(seq)};
+if (Math.abs(sequenceDuration(seq) - 24.0) > 1e-6) throw new Error("bad duration");
+
+const durs = {{ explode: 6.0, solve: 8.0, release: 3.0, reverse_to_locked: 4.0 }};
+const getDur = (id) => durs[id] ?? 0;
+
+// Beat 1: locked (track null)
+const e1 = evaluateSequence(seq, getDur, 1.5);
+if (e1.trackId !== null || e1.segmentIndex !== 0) throw new Error("beat 1 mismatch");
+
+// Beat 2: explode (linear, t=6.0 -> localTime=3.0)
+const e2 = evaluateSequence(seq, getDur, 6.0);
+if (e2.trackId !== "explode" || Math.abs(e2.localTime - 3.0) > 1e-6) throw new Error("beat 2 mismatch");
+
+// Beat 3: solve (smoothstep, midpoint t=13.0 -> localTime=4.0)
+const e3 = evaluateSequence(seq, getDur, 13.0);
+if (e3.trackId !== "solve" || Math.abs(e3.localTime - 4.0) > 1e-6) throw new Error("beat 3 mismatch");
+
+// Beat 4: release
+const e4 = evaluateSequence(seq, getDur, 18.5);
+if (e4.trackId !== "release" || Math.abs(e4.localTime - 1.5) > 1e-6) throw new Error("beat 4 mismatch");
+
+// Beat 5: reverse_to_locked
+const e5 = evaluateSequence(seq, getDur, 22.0);
+if (e5.trackId !== "reverse_to_locked" || Math.abs(e5.localTime - 2.0) > 1e-6) throw new Error("beat 5 mismatch");
+
+// Reverse flag in segment reverses localTime cleanly
+const revSeq = {{
+  id: "rev_test",
+  duration: 4.0,
+  segments: [{{ start: 0, end: 4, track: "solve", reverse: true, ease: "linear" }}],
+}};
+const er = evaluateSequence(revSeq, getDur, 1.0);
+if (Math.abs(er.localTime - 6.0) > 1e-6) throw new Error("reverse localTime mismatch: " + er.localTime);
+
+// Continuous camera check at 30 fps: no cuts (step jumps) and smooth velocity
+let prev = evaluateSequence(seq, getDur, 0).camera;
+let maxStep = 0;
+for (let f = 1; f <= 720; f++) {{
+  const cur = evaluateSequence(seq, getDur, f / 30).camera;
+  const step = Math.hypot(cur.pos[0] - prev.pos[0], cur.pos[1] - prev.pos[1], cur.pos[2] - prev.pos[2]);
+  if (step > maxStep) maxStep = step;
+  prev = cur;
+}}
+if (!(maxStep > 1e-4 && maxStep < 0.02)) {{
+  throw new Error("camera step out of smooth range: " + maxStep);
+}}
+console.log("OK");
+"""
+    res = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True)
+    assert res.stdout.strip() == "OK"
+
+
+def test_nested_joint_parent_in_ply_stack_glb(tmp_path):
+    """Verify PlyStack / Model exports nested joint:<child> parented under joint:<parent> in scene.glb."""
+    import trimesh
+
+    plate = np.array([[-0.04, -0.04], [0.04, -0.04], [0.04, 0.04], [-0.04, 0.04]], dtype=float)
+    arm = np.array([[-0.015, -0.008], [0.015, -0.008], [0.015, 0.008], [-0.015, 0.008]], dtype=float)
+    stack = PlyStack("Nested", normal=(0, 0, 1))
+    stack.add_joint("slide", "prismatic", [0.0, 0.0, 0.0055], [0.0, 1.0, 0.0], limits=(0.0, 0.02))
+    stack.add_joint("swing", "revolute", [0.01, 0.01, 0.0095], [0.0, 0.0, 1.0], limits=(0.0, 1.2), parent="slide")
+    stack.add_ply("base", "Base", thickness=0.003, regions=[(plate, [])])
+    stack.add_ply("slider", "Slider", thickness=0.003, gap_before=0.001, regions=[(plate * 0.5, [])], joint="slide")
+    stack.add_ply("arm", "Arm", thickness=0.003, gap_before=0.001, regions=[(arm, [])], joint="swing")
+
+    stack.to_model().export(tmp_path)
+    sc = trimesh.load(tmp_path / "scene.glb")
+    assert isinstance(sc, trimesh.Scene)
+    assert sc.graph.transforms.parents.get("joint:swing") == "joint:slide"
+    assert sc.graph.transforms.parents.get("part:arm") == "joint:swing"
+    assert sc.graph.transforms.parents.get("part:slider") == "joint:slide"
+
+

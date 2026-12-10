@@ -11,7 +11,8 @@
  *     --out <output dir> \
  *     --quiet-browser <path/to/quiet-browser.mjs> \
  *     [--width 3840] [--height 2160] [--fps 30] [--duration 10] \
- *     [--track <id>] [--reverse] [--labels] [--check-only] [--keep-frames]
+ *     [--track <id>] [--sequence <id>] [--check-time <s>] \
+ *     [--reverse] [--labels] [--check-only] [--keep-frames]
  */
 
 import { execFileSync } from "node:child_process";
@@ -44,7 +45,10 @@ function parseArgs(argv) {
     height: 2160,
     fps: 30,
     duration: 10,
+    durationExplicit: false,
+    checkTime: null,
     track: null,
+    sequence: null,
     reverse: false,
     labels: false,
     checkOnly: false,
@@ -58,8 +62,10 @@ function parseArgs(argv) {
     else if (a === "--width") opts.width = Number(argv[++i]);
     else if (a === "--height") opts.height = Number(argv[++i]);
     else if (a === "--fps") opts.fps = Number(argv[++i]);
-    else if (a === "--duration") opts.duration = Number(argv[++i]);
+    else if (a === "--duration") { opts.duration = Number(argv[++i]); opts.durationExplicit = true; }
+    else if (a === "--check-time") opts.checkTime = Number(argv[++i]);
     else if (a === "--track") opts.track = argv[++i];
+    else if (a === "--sequence") opts.sequence = argv[++i];
     else if (a === "--reverse") opts.reverse = true;
     else if (a === "--labels") opts.labels = true;
     else if (a === "--check-only") opts.checkOnly = true;
@@ -114,6 +120,7 @@ function buildUrl(port, t, opts) {
   const q = new URLSearchParams();
   q.set("t", String(t));
   q.set("capture", "1");
+  if (opts.sequence) q.set("sequence", opts.sequence);
   if (opts.track) q.set("track", opts.track);
   if (opts.reverse) q.set("reverse", "1");
   if (opts.labels) q.set("labels", "1");
@@ -156,9 +163,12 @@ async function main() {
     if (bootError) throw new Error(`Viewer failed to boot: ${bootError}`);
 
     const info = await page.evaluate(() => window.__v2s.inspect());
+    if (!opts.durationExplicit && (opts.sequence || info.activeSequenceId) && info.duration > 0) {
+      opts.duration = info.duration;
+    }
 
     // 2. Determinism check: capture t_check via seek(), then reload fresh ?t=t_check&capture=1 and compare PNG SHA-256
-    const tCheck = Number((0.5 * opts.duration).toFixed(4));
+    const tCheck = opts.checkTime !== null ? Number(opts.checkTime.toFixed(4)) : Number((0.5 * opts.duration).toFixed(4));
     await page.evaluate((t) => window.__v2s.seek(t), tCheck);
     const pngA = await page.screenshot({ type: "png" });
     const hashA = sha256Buf(pngA);
@@ -239,6 +249,7 @@ async function main() {
       duration: opts.duration,
       frames: totalFrames,
       track: opts.track,
+      sequence: opts.sequence || info.activeSequenceId || null,
       reverse: opts.reverse,
       partsInJson: info.partsInJson.length,
       partsInScene: info.partsInScene.length,

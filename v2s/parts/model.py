@@ -44,6 +44,7 @@ class Joint:
     rpm: float | None = None
     rpm_source: str | None = None
     note: str = ""
+    parent: str | None = None
 
 
 class Model:
@@ -54,15 +55,17 @@ class Model:
         self.dimensions: dict[str, dict] = {}
         self.notes: list[str] = []   # how the build went, for the report (e.g. a silhouette fit's before and after)
 
-    def revolute(self, jid: str, point, axis, note: str = "", limits: tuple[float, float] | None = None) -> Joint:
+    def revolute(self, jid: str, point, axis, note: str = "", limits: tuple[float, float] | None = None,
+                 parent: str | None = None) -> Joint:
         a = np.asarray(axis, float)
-        j = Joint(jid, "revolute", np.asarray(point, float), a / np.linalg.norm(a), limits=limits, note=note)
+        j = Joint(jid, "revolute", np.asarray(point, float), a / np.linalg.norm(a), limits=limits, note=note, parent=parent)
         self.joints[jid] = j
         return j
 
-    def prismatic(self, jid: str, point, axis, limits: tuple[float, float] | None = None, note: str = "") -> Joint:
+    def prismatic(self, jid: str, point, axis, limits: tuple[float, float] | None = None, note: str = "",
+                  parent: str | None = None) -> Joint:
         a = np.asarray(axis, float)
-        j = Joint(jid, "prismatic", np.asarray(point, float), a / np.linalg.norm(a), limits=limits, note=note)
+        j = Joint(jid, "prismatic", np.asarray(point, float), a / np.linalg.norm(a), limits=limits, note=note, parent=parent)
         self.joints[jid] = j
         return j
 
@@ -82,7 +85,13 @@ class Model:
         """Joint nodes sit on their axis point (a translation only); their parts are stored relative to it."""
         sc = trimesh.Scene()
         for jid, j in self.joints.items():
-            sc.graph.update(frame_to=f"joint:{jid}", frame_from=sc.graph.base_frame, matrix=_translate(to_gltf(j.point)))
+            if j.parent is not None:
+                if j.parent not in self.joints:
+                    raise ValueError(f"joint {jid}: unknown parent joint {j.parent}")
+                rel = np.asarray(to_gltf(j.point)) - np.asarray(to_gltf(self.joints[j.parent].point))
+                sc.graph.update(frame_to=f"joint:{jid}", frame_from=f"joint:{j.parent}", matrix=_translate(rel))
+            else:
+                sc.graph.update(frame_to=f"joint:{jid}", frame_from=sc.graph.base_frame, matrix=_translate(to_gltf(j.point)))
         for p in self.parts:
             m = p.mesh.copy()
             m.apply_transform(Z_UP_TO_Y_UP)

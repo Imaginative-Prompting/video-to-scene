@@ -37,6 +37,7 @@ def package_app(
     parts_json: str | Path | None = None,
     mechanism_json: str | Path | None = None,
     camera_path_json: str | Path | None = None,
+    sequence_json: str | Path | None = None,
     points_ply: str | Path | None = None,
     title: str | None = None,
 ) -> dict:
@@ -60,7 +61,7 @@ def package_app(
     sim_dst.parent.mkdir(parents=True, exist_ok=True)
     _copy_tree(SIM_SRC, sim_dst)
 
-    copied = ["index.html", "style.css", "app.js", "cameraPath.js", "vendor/three", "sim/src"]
+    copied = ["index.html", "style.css", "app.js", "cameraPath.js", "sequence.js", "vendor/three", "sim/src"]
 
     if scene_glb and Path(scene_glb).is_file():
         shutil.copy2(scene_glb, out / "scene.glb")
@@ -74,6 +75,9 @@ def package_app(
     if camera_path_json and Path(camera_path_json).is_file():
         shutil.copy2(camera_path_json, out / "camera_path.json")
         copied.append("camera_path.json")
+    if sequence_json and Path(sequence_json).is_file():
+        shutil.copy2(sequence_json, out / "sequence.json")
+        copied.append("sequence.json")
     if points_ply and Path(points_ply).is_file():
         shutil.copy2(points_ply, out / "points.ply")
         copied.append("points.ply")
@@ -146,6 +150,12 @@ def run(project: Project, out: Path, settings: dict, log=print) -> dict:
             cam_path = cand
             break
 
+    seq_path = None
+    for cand in (project.root / "sequence.json", out / "sequence.json"):
+        if cand.is_file():
+            seq_path = cand
+            break
+
     points_ply = None
     if settings.get("include_points"):
         for cand in (project.work / "03-reconstruction" / "points.ply", project.work / "02-cameras" / "points.ply"):
@@ -161,6 +171,7 @@ def run(project: Project, out: Path, settings: dict, log=print) -> dict:
         parts_json=parts,
         mechanism_json=mech,
         camera_path_json=cam_path,
+        sequence_json=seq_path,
         points_ply=points_ply,
         title=project.config.get("title", app_id),
     )

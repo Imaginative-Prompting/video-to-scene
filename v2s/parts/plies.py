@@ -860,6 +860,7 @@ class PlyStack:
         *,
         limits: tuple[float, float] | None = None,
         note: str = "",
+        parent: str | None = None,
     ) -> None:
         if kind not in ("prismatic", "revolute"):
             raise ValueError(f"Unsupported joint kind {kind!r}")
@@ -871,6 +872,7 @@ class PlyStack:
                 "axis": np.asarray(axis, dtype=np.float64),
                 "limits": limits,
                 "note": note,
+                "parent": parent,
             }
         )
 
@@ -1000,9 +1002,9 @@ class PlyStack:
         model = Model(self.title)
         for j in self.joints:
             if j["kind"] == "revolute":
-                model.revolute(j["id"], j["point"], j["axis"], limits=j["limits"], note=j["note"])
+                model.revolute(j["id"], j["point"], j["axis"], limits=j["limits"], note=j["note"], parent=j.get("parent"))
             else:
-                model.prismatic(j["id"], j["point"], j["axis"], limits=j["limits"], note=j["note"])
+                model.prismatic(j["id"], j["point"], j["axis"], limits=j["limits"], note=j["note"], parent=j.get("parent"))
         for p in self.parts:
             model.add(
                 p.id,
