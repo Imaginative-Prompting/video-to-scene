@@ -20,6 +20,10 @@ samples that counts as an exposure jump).
 | Check | Passes when |
 |---|---|
 | each file | present, its SHA-256 matches `capture.json` if given, decodable, decoded frames = declared frames |
+| slomo rate (for `role: "slomo"`) | true rate from PTS ≥ 120 fps, constant, not duplicated (FAILs a ~30 fps re-timed export and asks for the original with All Photos Data) |
+| slomo light (for `role: "slomo"`) | median brightness and temporal sensor noise within bounds (UNPROVEN otherwise) |
+| slomo flicker (for `role: "slomo"`) | no 100/120 Hz temporal brightness pulsing or rolling-shutter horizontal bands (UNPROVEN if detected) |
+| slomo flag (for `role: "slomo"`) | bright tape flag found on sampled frames (UNPROVEN if missing) |
 | scale length | at least one length with role `scale` (UNPROVEN without: sizes then come from records or stay unscaled) |
 | check length | at least one length with role `check` (UNPROVEN without: nothing can confirm the scale) |
 | privacy (info) | says when an original carries GPS or device tags; they are never copied |

@@ -5,6 +5,7 @@ import numpy as np
 
 from v2s import video
 from v2s.gate import Gate
+from v2s.motion.capture_check import SLOMO_DEFAULTS, check_slomo_clip
 from v2s.project import Project, sha256_file, write_json, write_text
 
 SETTINGS = dict(
@@ -12,6 +13,7 @@ SETTINGS = dict(
     blur_ratio=0.35,          # a sample under this share of the clip's median sharpness counts as blurred
     blurred_share_max=0.4,    # more blurred than this and the clip should be filmed again, slower
     exposure_jump=0.12,       # a jump in mean brightness over this share between samples means exposure wasn't locked
+    **SLOMO_DEFAULTS,
 )
 
 
@@ -54,11 +56,16 @@ def run(project: Project, out, settings, log) -> dict:
         if item.get("sha256") and item["sha256"] != sha:
             gate.failed(name, f"sha256 differs from capture.json ({sha[:12]}… vs {item['sha256'][:12]}…)")
             continue
-        row = dict(id=item["id"], kind=item["kind"], file=item["file"], sha256=sha, bytes=path.stat().st_size)
+        row = dict(id=item["id"], kind=item["kind"], role=item.get("role", "walk" if item["kind"] == "clip" else "photo"),
+                   file=item["file"], sha256=sha, bytes=path.stat().st_size)
         if item["kind"] == "clip":
-            log(f"   scoring {item['id']} …")
+            is_slomo = item.get("role") == "slomo"
+            log(f"   scoring {item['id']}" + (" (slomo)" if is_slomo else "") + " …")
             try:
-                row.update(score_clip(path, settings))
+                if is_slomo:
+                    row.update(check_slomo_clip(path, settings, flag_spec=item.get("flag")))
+                else:
+                    row.update(score_clip(path, settings))
             except Exception as exc:
                 gate.failed(name, f"can't be decoded: {exc}")
                 continue
@@ -73,6 +80,38 @@ def run(project: Project, out, settings, log) -> dict:
                               f"HDR video ({row['color_transfer']}, {row['pix_fmt']}): frames are decoded without tone "
                               "mapping, so colours come out flat and colour masks unreliable. Film with HDR Video off, "
                               "or convert to SDR first")
+            if is_slomo:
+                sl = row["slomo"]
+                rt = sl["rate"]
+                if rt["ok"]:
+                    gate.passed(f"slomo rate {item['id']}",
+                                f"{rt['true_fps']:.1f} fps (constant, {rt['n_frames']} frames, {rt['duration_s']:.2f} s)")
+                else:
+                    gate.failed(f"slomo rate {item['id']}", rt["reason"])
+                    reshoot.append(f"{item['id']}: {rt['reason']}")
+                lt = sl["light"]
+                if lt["ok"]:
+                    gate.passed(f"slomo light {item['id']}",
+                                f"median brightness {lt['median_luma']:.0f}/255, noise sigma {lt['noise_sigma']:.1f}")
+                else:
+                    gate.unproven(f"slomo light {item['id']}", lt["reason"])
+                    reshoot.append(f"{item['id']}: {lt['reason']}; add daylight or steady lighting")
+                fl = sl["flicker"]
+                if fl["detected"]:
+                    gate.unproven(f"slomo flicker {item['id']}",
+                                  f"{fl['detail']}; film in daylight or steady non-flickering light")
+                    reshoot.append(f"{item['id']}: {fl['detail']}; film in daylight")
+                else:
+                    gate.passed(f"slomo flicker {item['id']}", fl["detail"])
+                fg = sl["flag"]
+                if fg["found"]:
+                    gate.passed(f"slomo flag {item['id']}",
+                                f"found in {fg['frames_found']}/{fg['frames_checked']} sampled frames "
+                                f"(near {fg['median_xy']}, area ~{fg['median_area_px']} px²)")
+                else:
+                    gate.unproven(f"slomo flag {item['id']}",
+                                  f"{fg['reason']}; check tape flag visibility or pass a flag colour/pick")
+                    reshoot.append(f"{item['id']}: tape flag not found ({fg['reason']})")
             if row["blurred_share"] > settings["blurred_share_max"]:
                 reshoot.append(f"{item['id']}: {row['blurred_share']:.0%} of samples blurred; film slower, more light")
             if row["exposure_jumps"] > 2:
@@ -110,6 +149,18 @@ def run(project: Project, out, settings, log) -> dict:
                       f"| {'yes' if r['variable_frame_rate'] else 'no'} | {r['sharpness']['median']} | {r['blurred_share']:.0%} | {r['exposure_jumps']} |")
         else:
             md.append(f"| {r['id']} (photo) | | | | | | | |")
+    slomo_rows = [r for r in rows if r.get("slomo")]
+    if slomo_rows:
+        md += ["", "## Slo-mo checks", "",
+               "| Clip | True fps | Constant | Brightness | Noise σ | Flicker | Flag |",
+               "|---|---:|---|---:|---:|---|---|"]
+        for r in slomo_rows:
+            sl = r["slomo"]
+            rt, lt, fl, fg = sl["rate"], sl["light"], sl["flicker"], sl["flag"]
+            fl_s = f"YES ({fl['kind']} {fl['peak_to_peak_pct']:.1f}% pp)" if fl["detected"] else "no"
+            fg_s = f"yes ({fg['frames_found']}/{fg['frames_checked']})" if fg["found"] else "NO"
+            md.append(f"| {r['id']} | {rt['true_fps']:.1f} | {'yes' if rt['constant_rate'] else 'no'} "
+                      f"| {lt['median_luma']:.0f}/255 | {lt['noise_sigma']:.1f} | {fl_s} | {fg_s} |")
     md += ["", "## Film again", ""] + ([f"- {x}" for x in reshoot] or ["- nothing: the capture covers what this stage can check"])
     write_text(out / "capture-score.md", "\n".join(md) + "\n")
     summary = [f"{len(rows)} media checked; {len(reshoot)} things to film again" if reshoot else f"{len(rows)} media checked"]
