@@ -105,33 +105,86 @@ export function evaluateCameraPath(path, t) {
 }
 
 /**
- * Generate a calm studio hero orbit + gentle three-quarter reveal path from a scene's glTF bounding sphere.
+ * Compute camera distance along unit view direction `dir` (from target toward camera)
+ * so an axis-aligned box of size `boxSize = [sx, sy, sz]` fills `targetFillH` of viewport height
+ * (and stays within `maxFillW` of viewport width at `aspect`).
+ * @param {[number,number,number]} boxSize
+ * @param {[number,number,number]} dir
+ * @param {number} fovDeg
+ * @param {number} aspect
+ * @param {number} targetFillH
+ * @param {number} maxFillW
+ */
+function solveBoxFitDistance(boxSize, dir, fovDeg, aspect, targetFillH, maxFillW) {
+  const hx = Math.max(boxSize[0] * 0.5, 1e-4);
+  const hy = Math.max(boxSize[1] * 0.5, 1e-4);
+  const hz = Math.max(boxSize[2] * 0.5, 1e-4);
+
+  const dx = dir[0], dy = dir[1], dz = dir[2];
+  let rx = dz, ry = 0, rz = -dx;
+  const rLen = Math.hypot(rx, ry, rz);
+  if (rLen > 1e-9) {
+    rx /= rLen; rz /= rLen;
+  } else {
+    rx = 1; ry = 0; rz = 0;
+  }
+  const ux = dy * rz - dz * ry;
+  const uy = dz * rx - dx * rz;
+  const uz = dx * ry - dy * rx;
+
+  const projR = Math.abs(rx) * hx + Math.abs(ry) * hy + Math.abs(rz) * hz;
+  const projU = Math.abs(ux) * hx + Math.abs(uy) * hy + Math.abs(uz) * hz;
+  const projD = Math.abs(dx) * hx + Math.abs(dy) * hy + Math.abs(dz) * hz;
+
+  const tanHalfV = Math.tan((fovDeg * Math.PI) / 360);
+  const tanHalfH = tanHalfV * aspect;
+
+  const distV = projU / (targetFillH * tanHalfV) + projD * 0.45;
+  const distH = projR / (maxFillW * tanHalfH) + projD * 0.45;
+  return Math.max(distV, distH);
+}
+
+/**
+ * Generate a calm studio hero orbit + gentle three-quarter reveal path from a scene's glTF bounds.
+ * Targets ~60% of viewport height when `boxSize` is supplied.
  * @param {[number,number,number]} center
  * @param {number} radius
  * @param {number} [duration=10]
+ * @param {[number,number,number]} [boxSize]
+ * @param {number} [aspect=16/9]
  * @returns {CameraPathSpec}
  */
-export function buildDefaultCameraPath(center, radius, duration = 10.0) {
+export function buildDefaultCameraPath(center, radius, duration = 10.0, boxSize, aspect = 16 / 9) {
   const r = Math.max(radius, 0.05);
-  const dist = r * 3.1;
-  const elev = r * 0.62;
+  const fov = 34;
   const cx = center[0], cy = center[1], cz = center[2];
-  const angles = [-0.55, -0.18, 0.25, 0.62, 0.12];
-  const dists = [dist * 1.05, dist * 0.96, dist * 0.92, dist * 1.02, dist * 1.0];
-  const elevs = [elev * 0.9, elev * 1.05, elev * 0.75, elev * 1.15, elev * 0.95];
+  /** @type {[number,number,number]} */
+  const bSize = boxSize && boxSize.length === 3 ? boxSize : [r * 1.4, r * 1.4, r * 1.4];
+
+  const horiz = Math.max(bSize[0], bSize[2], 1e-4);
+  const flatness = bSize[1] / horiz;
+  const baseElevRad = flatness < 0.45 ? 0.62 : 0.42;
+
+  const angles = [-0.52, -0.18, 0.22, 0.56, 0.14];
+  const elevMods = [1.0, 0.94, 0.90, 1.04, 0.96];
+  const fillMods = [0.68, 0.70, 0.72, 0.68, 0.70];
 
   const keyframes = angles.map((ang, idx) => {
     const frac = idx / (angles.length - 1);
-    const d = dists[idx];
+    const el = baseElevRad * elevMods[idx];
+    const cosEl = Math.cos(el);
+    /** @type {[number,number,number]} */
+    const dir = [Math.sin(ang) * cosEl, Math.sin(el), Math.cos(ang) * cosEl];
+    const d = solveBoxFitDistance(bSize, dir, fov, aspect, fillMods[idx], 0.78);
     return {
       t: Number((frac * duration).toFixed(4)),
       pos: /** @type {[number,number,number]} */ ([
-        Number((cx + d * Math.sin(ang)).toFixed(6)),
-        Number((cy + elevs[idx]).toFixed(6)),
-        Number((cz + d * Math.cos(ang)).toFixed(6)),
+        Number((cx + dir[0] * d).toFixed(6)),
+        Number((cy + dir[1] * d).toFixed(6)),
+        Number((cz + dir[2] * d).toFixed(6)),
       ]),
       target: /** @type {[number,number,number]} */ ([cx, cy, cz]),
-      fov: 34,
+      fov,
     };
   });
   return { duration, interpolation: "catmullrom", keyframes };

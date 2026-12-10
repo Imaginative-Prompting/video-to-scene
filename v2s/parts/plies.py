@@ -823,6 +823,8 @@ class StackPart:
     provenance: str = "seen"  # "seen" | "notes:<id>" | "inferred"
     how: str = ""
     numbers: list[str] = field(default_factory=list)
+    edge_color: tuple[int, int, int] | None = None
+    material: str | None = None
 
 
 class PlyStack:
@@ -886,6 +888,8 @@ class PlyStack:
         gap_before: float = 0.0,
         same_layer_as: str | None = None,
         color: tuple[int, int, int] = (210, 190, 155),
+        edge_color: tuple[int, int, int] | None = None,
+        material: str | None = None,
         joint: str | None = None,
         provenance: str = "seen",
         how: str = "",
@@ -942,6 +946,8 @@ class PlyStack:
             thickness=thickness,
             z_center=z_center,
             color=color,
+            edge_color=edge_color,
+            material=material,
             joint=joint,
             provenance=provenance,
             how=how,
@@ -958,6 +964,8 @@ class PlyStack:
         *,
         layer_index: int | None = None,
         color: tuple[int, int, int] = (180, 180, 185),
+        edge_color: tuple[int, int, int] | None = None,
+        material: str | None = None,
         joint: str | None = None,
         provenance: str = "seen",
         how: str = "",
@@ -977,6 +985,8 @@ class PlyStack:
             thickness=z_max - z_min,
             z_center=0.5 * (z_min + z_max),
             color=color,
+            edge_color=edge_color,
+            material=material,
             joint=joint,
             provenance=provenance,
             how=how,
@@ -1080,6 +1090,10 @@ class PlyStack:
             entry["thickness_m"] = round(float(sp.thickness), 6)
             entry["z_center_m"] = round(float(sp.z_center), 6)
             entry["watertight"] = bool(sp.mesh.is_watertight)
+            if sp.edge_color is not None:
+                entry["edge_color"] = [int(c) for c in sp.edge_color]
+            if sp.material is not None:
+                entry["material"] = str(sp.material)
         parts_path.write_text(json.dumps(parts_doc, indent=1, ensure_ascii=False) + "\n")
 
         # Attach exploded track (+ any solve tracks) into mechanism.json
