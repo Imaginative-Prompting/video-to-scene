@@ -169,8 +169,12 @@ async function main() {
     const hashB = sha256Buf(pngB);
     const determinismMatch = hashA === hashB;
 
-    // Save deterministic check still
+    // Save deterministic check still + matching flat part-ID/lit-face pass for color gate
     fs.writeFileSync(path.join(outDir, "check_frame.png"), pngB);
+    const partIdOrder = await page.evaluate(() => window.__v2s.enterIdPass());
+    const idPng = await page.screenshot({ type: "png" });
+    fs.writeFileSync(path.join(outDir, "id_frame.png"), idPng);
+    await page.evaluate(() => window.__v2s.exitIdPass());
 
     let totalFrames = 0;
     let mp4Path = null;
@@ -240,6 +244,9 @@ async function main() {
       determinismHashA: hashA,
       determinismHashB: hashB,
       determinismMatch,
+      partIdOrder,
+      toneMapping: info.toneMapping || null,
+      outputColorSpace: info.outputColorSpace || null,
       mp4: mp4Path ? path.basename(mp4Path) : null,
       mp4Bytes,
       elapsedS,

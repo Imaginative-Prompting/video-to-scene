@@ -223,35 +223,41 @@ function buildPartMaterials(partInfo, fallbackColor) {
   const kind = classifyMaterialKind(partInfo, rgb);
   const seed = hashString(String(partInfo?.id || partInfo?.name || "part"));
 
-  let roughness = 0.62;
-  let metalness = 0.02;
-  let envMapIntensity = 0.55;
+  let roughness = 0.78;
+  let metalness = 0.0;
+  let envMapIntensity = 0.0;
+  let specularIntensity = 0.16;
   let map = null;
   let transparent = false;
   let opacity = typeof partInfo?.opacity === "number" ? partInfo.opacity : 1.0;
 
   if (kind === "steel" || kind === "metal") {
-    roughness = 0.22;
+    roughness = 0.24;
     metalness = 0.90;
-    envMapIntensity = 1.35;
+    envMapIntensity = 1.15;
+    specularIntensity = 1.0;
   } else if (kind === "matte_black") {
-    roughness = 0.92;
+    roughness = 0.94;
     metalness = 0.0;
-    envMapIntensity = 0.14;
+    envMapIntensity = 0.0;
+    specularIntensity = 0.05;
   } else if (kind === "birch_ply" || kind === "wood") {
-    roughness = 0.80;
+    roughness = 0.84;
     metalness = 0.0;
-    envMapIntensity = 0.16;
+    envMapIntensity = 0.0;
+    specularIntensity = 0.10;
     map = getBirchGrainTexture(rgb, seed);
     col.setRGB(1, 1, 1);
   } else if (kind === "painted_wood") {
-    roughness = 0.68;
+    roughness = 0.72;
     metalness = 0.0;
-    envMapIntensity = 0.14;
+    envMapIntensity = 0.0;
+    specularIntensity = 0.14;
   } else if (kind === "acrylic") {
-    roughness = 0.14;
-    metalness = 0.05;
-    envMapIntensity = 1.0;
+    roughness = 0.12;
+    metalness = 0.0;
+    envMapIntensity = 0.95;
+    specularIntensity = 1.0;
     if (typeof partInfo?.opacity !== "number") opacity = 0.88;
     transparent = opacity < 0.99;
   }
@@ -260,12 +266,14 @@ function buildPartMaterials(partInfo, fallbackColor) {
   if (typeof partInfo?.metalness === "number") metalness = partInfo.metalness;
   if (opacity < 0.99) transparent = true;
 
-  const faceMat = new THREE.MeshStandardMaterial({
+  const faceMat = new THREE.MeshPhysicalMaterial({
     color: col,
     map,
     roughness,
     metalness,
+    envMap: (kind === "steel" || kind === "metal" || kind === "acrylic") ? envTex : null,
     envMapIntensity,
+    specularIntensity,
     transparent,
     opacity,
     vertexColors: true,
@@ -278,12 +286,13 @@ function buildPartMaterials(partInfo, fallbackColor) {
       Number(partInfo.edge_color[1]),
       Number(partInfo.edge_color[2]),
     ]);
-    edgeMat = new THREE.MeshStandardMaterial({
+    edgeMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(1, 1, 1),
       map: getLaserEdgeTexture(ec),
-      roughness: 0.84,
+      roughness: 0.88,
       metalness: 0.0,
-      envMapIntensity: 0.25,
+      envMapIntensity: 0.0,
+      specularIntensity: 0.08,
       vertexColors: true,
     });
   } else if (kind === "birch_ply" || kind === "painted_wood") {
@@ -292,12 +301,13 @@ function buildPartMaterials(partInfo, fallbackColor) {
         ? [Math.round(rgb[0] * 0.50), Math.round(rgb[1] * 0.36), Math.round(rgb[2] * 0.28)]
         : [Math.round(rgb[0] * 0.62), Math.round(rgb[1] * 0.48), Math.round(rgb[2] * 0.42)]
     );
-    edgeMat = new THREE.MeshStandardMaterial({
+    edgeMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(1, 1, 1),
       map: getLaserEdgeTexture(ec),
-      roughness: 0.84,
+      roughness: 0.88,
       metalness: 0.0,
-      envMapIntensity: 0.25,
+      envMapIntensity: 0.0,
+      specularIntensity: 0.08,
       vertexColors: true,
     });
   }
@@ -477,12 +487,12 @@ function bakeDeterministicAO(groundY, modelRadius) {
           const gapAbove = ob.min.y - vW.y;
           if (gapAbove >= -0.001 && gapAbove < stackDecay * 4.0) {
             const upWeight = 0.45 + 0.55 * Math.max(0, nW.y);
-            stackOcc = Math.max(stackOcc, 0.36 * upWeight * Math.exp(-Math.max(gapAbove, 0) / stackDecay));
+            stackOcc = Math.max(stackOcc, 0.16 * upWeight * Math.exp(-Math.max(gapAbove, 0) / stackDecay));
           }
           const gapBelow = vW.y - ob.max.y;
           if (gapBelow >= -0.001 && gapBelow < stackDecay * 3.0) {
             const dnWeight = 0.45 + 0.55 * Math.max(0, -nW.y);
-            stackOcc = Math.max(stackOcc, 0.24 * dnWeight * Math.exp(-Math.max(gapBelow, 0) / stackDecay));
+            stackOcc = Math.max(stackOcc, 0.14 * dnWeight * Math.exp(-Math.max(gapBelow, 0) / stackDecay));
           }
         }
         ao *= 1.0 - stackOcc;
@@ -524,8 +534,9 @@ const renderer = new THREE.WebGLRenderer({
 renderer.setPixelRatio(isCapture ? 1 : Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.AgXToneMapping;
-renderer.toneMappingExposure = 0.95;
+// Khronos PBR Neutral tone mapping preserves footage chroma & hue accurately (zero pastel shift on deep reds/teals)
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.VSMShadowMap;
 
@@ -536,6 +547,7 @@ scene.background = new THREE.Color(STUDIO_BG);
 const pmrem = new THREE.PMREMGenerator(renderer);
 const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environment = envTex;
+scene.environmentIntensity = 0.25;
 pmrem.dispose();
 
 const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.002, 500);
@@ -543,11 +555,11 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 
-// Studio lighting: calibrated hemisphere + warm 3/4 softbox key + soft overhead stacking shadow + gentle fill + rim
-const hemiLight = new THREE.HemisphereLight(0xfbf8f2, 0xd4cec2, 0.34);
+// Calibrated studio lighting (true ~1.00 diffuse irradiance on lit faces so footage sRGB colors match directly)
+const hemiLight = new THREE.HemisphereLight(0xfdfbf7, 0xe4dfd4, 1.08);
 scene.add(hemiLight);
 
-const keyLight = new THREE.DirectionalLight(0xfff8ee, 1.25);
+const keyLight = new THREE.DirectionalLight(0xfffaf2, 1.96);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(2048, 2048);
 keyLight.shadow.bias = -0.0002;
@@ -558,7 +570,7 @@ scene.add(keyLight);
 scene.add(keyLight.target);
 
 // Soft overhead softbox light: casts diffused grounding shadow directly underneath + dark shadows between stacked plies
-const overheadLight = new THREE.DirectionalLight(0xf8f5ee, 0.28);
+const overheadLight = new THREE.DirectionalLight(0xfaf8f2, 0.34);
 overheadLight.castShadow = true;
 overheadLight.shadow.mapSize.set(1024, 1024);
 overheadLight.shadow.bias = -0.00025;
@@ -568,10 +580,10 @@ overheadLight.shadow.blurSamples = 18;
 scene.add(overheadLight);
 scene.add(overheadLight.target);
 
-const fillLight = new THREE.DirectionalLight(0xe6effa, 0.28);
+const fillLight = new THREE.DirectionalLight(0xf2f6fc, 0.96);
 scene.add(fillLight);
 
-const rimLight = new THREE.DirectionalLight(0xffffff, 0.28);
+const rimLight = new THREE.DirectionalLight(0xffffff, 0.42);
 scene.add(rimLight);
 
 // Seamless cyclorama shadow catcher (exact background match everywhere outside soft contact shadow -> zero horizon line)
@@ -1310,6 +1322,80 @@ window.addEventListener("resize", () => {
 });
 
 /** Deterministic inspection & capture API */
+let _idPassBackup = null;
+
+function enterIdPass() {
+  if (_idPassBackup) return Array.from(state.partNodes.keys());
+  const partOrder = Array.from(state.partNodes.keys());
+  const keyDir = keyLight.position.clone().sub(keyLight.target.position).normalize();
+  const savedMats = [];
+  const savedBg = scene.background;
+  const savedTm = renderer.toneMapping;
+  const savedGroundVis = groundMesh.visible;
+
+  scene.background = new THREE.Color(0x000000);
+  renderer.toneMapping = THREE.NoToneMapping;
+  groundMesh.visible = false;
+
+  partOrder.forEach((pid, i) => {
+    const idx = i + 1;
+    const r = (idx & 255) / 255;
+    const g = ((idx >> 8) & 255) / 255;
+    const entry = state.partNodes.get(pid);
+    for (const m of entry.meshes) {
+      const hasSplitEdge = Array.isArray(m.material);
+      savedMats.push([m, m.material]);
+      m.material = new THREE.ShaderMaterial({
+        uniforms: {
+          uIdColor: { value: new THREE.Vector2(r, g) },
+          uKeyDir: { value: keyDir },
+          uExcludeSideEdges: { value: hasSplitEdge ? 1.0 : 0.0 },
+        },
+        vertexShader: `
+          varying vec3 vWorldNormal;
+          varying vec3 vLocalNormal;
+          void main() {
+            vLocalNormal = normalize(normal);
+            vWorldNormal = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec2 uIdColor;
+          uniform vec3 uKeyDir;
+          uniform float uExcludeSideEdges;
+          varying vec3 vWorldNormal;
+          varying vec3 vLocalNormal;
+          void main() {
+            float ndl = dot(normalize(vWorldNormal), normalize(uKeyDir));
+            float faceOk = (uExcludeSideEdges > 0.5) ? step(0.55, abs(normalize(vLocalNormal).y)) : 1.0;
+            float lit = step(0.25, ndl) * faceOk;
+            gl_FragColor = vec4(uIdColor.x, uIdColor.y, lit, 1.0);
+          }
+        `,
+        toneMapped: false,
+      });
+    }
+  });
+
+  renderer.render(scene, camera);
+  _idPassBackup = { savedMats, savedBg, savedTm, savedGroundVis };
+  return partOrder;
+}
+
+function exitIdPass() {
+  if (!_idPassBackup) return;
+  for (const [m, mat] of _idPassBackup.savedMats) {
+    if (m.material && typeof m.material.dispose === "function") m.material.dispose();
+    m.material = mat;
+  }
+  scene.background = _idPassBackup.savedBg;
+  renderer.toneMapping = _idPassBackup.savedTm;
+  groundMesh.visible = _idPassBackup.savedGroundVis;
+  _idPassBackup = null;
+  renderer.render(scene, camera);
+}
+
 /** @type {any} */ (window).__v2s = {
   seek(t, opts = {}) {
     if (opts.track !== undefined && opts.track !== state.activeTrackId) {
@@ -1320,6 +1406,8 @@ window.addEventListener("resize", () => {
     if (opts.cameraPath !== undefined) state.useCameraPath = Boolean(opts.cameraPath);
     renderFrameAt(Number(t));
   },
+  enterIdPass,
+  exitIdPass,
   setTrack: setActiveTrack,
   getDuration() {
     return state.duration;
@@ -1340,7 +1428,7 @@ window.addEventListener("resize", () => {
       duration: state.duration,
       hasDynamicSim: state.hasDynamicSim,
       time: state.time,
-      toneMapping: "AgX",
+      toneMapping: "Neutral",
       outputColorSpace: "srgb",
     };
   },
