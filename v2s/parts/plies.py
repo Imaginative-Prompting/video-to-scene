@@ -104,7 +104,12 @@ def _bridge_hole_into_outer(
     else:
         k0 = best_edge
         k1 = (best_edge + 1) % n_out
-        p_pos = k0 if V[outer_idx[k0], 0] >= V[outer_idx[k1], 0] else k1
+        x0, x1 = float(V[outer_idx[k0], 0]), float(V[outer_idx[k1], 0])
+        if abs(x0 - x1) < 1e-12:
+            # Vertical edge: pick endpoint closer in Y to avoid sweeping past vertically stacked holes
+            p_pos = k0 if abs(float(V[outer_idx[k0], 1]) - my) <= abs(float(V[outer_idx[k1], 1]) - my) else k1
+        else:
+            p_pos = k0 if x0 > x1 else k1
         px, py = float(V[outer_idx[p_pos], 0]), float(V[outer_idx[p_pos], 1])
         ix, iy = best_x, my
 
