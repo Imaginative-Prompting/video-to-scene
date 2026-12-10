@@ -603,3 +603,25 @@ def test_5d_realistic_resolution_speed():
     assert abs(res.path_length - (23 * 4 + 15)) < 1e-6
     assert elapsed < 3.0, f"5D search took {elapsed:.2f}s (expected < 3.0s)"
 
+
+def test_nonzero_joint_limits_table_precomputation():
+    """Regression: 2D lookup tables must still build validly when a joint's limits do not include 0.0."""
+    ch = PolygonChannel.from_rects("slot", [(-36.0, -2.0, -4.0, 12.0)])
+    mech = Mechanism(
+        bodies=[
+            BodySpec("frame"),
+            BodySpec("plate", parent="frame", joint=JointSpec("qy", "prismatic", (0, -1, 0), (0.0, 10.0))),
+            BodySpec("bar", parent="frame", joint=JointSpec("qx", "prismatic", (1, 0, 0), (-34.0, -6.0))),
+            BodySpec("other", parent="frame", joint=JointSpec("qz", "prismatic", (1, 0, 0), (-30.0, -10.0))),
+        ],
+        channels=[ChannelBinding(ch, host_body="plate")],
+        followers=[
+            FollowerSpec("pin", body="bar", local_pos=(0.0, 0.0, 0.0), radius=1.0, channels=("slot",)),
+        ],
+    )
+    searcher = StateSpaceSearch(mech, resolution=2.0)
+    res = searcher.search([0.0, -32.0, -20.0], goal_fn=lambda q: q[0] >= 8.0 and q[1] >= -8.0)
+    assert res.found
+    assert res.reachable_count > 10
+
+

@@ -1016,22 +1016,26 @@ class PlyStack:
         track_id: str = "explode",
         interpolation: str = "smoothstep",
         in_gltf_frame: bool = False,
+        anchor: str = "bottom",
     ) -> dict:
         """Generate a keyframed track that separates every layer monotonically along the stack normal
         so no two layers ever intersect during explosion or reassembly.
+
+        `anchor="bottom"` keeps layer 0 seated on the studio surface while upper layers lift cleanly;
+        `anchor="center"` expands symmetrically around the stack midpoint.
         """
         if not self.parts:
             raise ValueError("Cannot build exploded track for an empty stack")
         unique_layers = sorted({p.layer_index for p in self.parts})
         rank_of = {li: idx for idx, li in enumerate(unique_layers)}
-        mid_rank = 0.5 * (len(unique_layers) - 1)
+        ref_rank = 0.0 if anchor == "bottom" else 0.5 * (len(unique_layers) - 1)
 
         n_vec = np.asarray(to_gltf(self.normal), dtype=np.float64) if in_gltf_frame else self.normal
 
         assembled: dict[str, dict] = {}
         exploded: dict[str, dict] = {}
         for p in self.parts:
-            delta = (rank_of[p.layer_index] - mid_rank) * spacing
+            delta = (rank_of[p.layer_index] - ref_rank) * spacing
             off = delta * n_vec
             assembled[p.id] = {"pos": [0.0, 0.0, 0.0]}
             exploded[p.id] = {"pos": [round(float(off[0]), 6), round(float(off[1]), 6), round(float(off[2]), 6)]}

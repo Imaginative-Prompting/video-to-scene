@@ -258,12 +258,18 @@ def test_ply_stack_glb_nodes_provenance_and_exploded_track_no_intersection(tmp_p
 
     # 4. Negative control: swap layer 0 (back_plate) and layer 3 (front_frame) explode targets -> MUST detect collision!
     bad_tr = json.loads(json.dumps(explode_tr))
+    swapped = 0
     for kf in bad_tr["keyframes"]:
-        if kf["t"] > 0 and kf["bodies"]["back_plate"]["pos"][2] != 0:
+        if kf["t"] > 0 and (
+            kf["bodies"]["back_plate"]["pos"][2] != 0
+            or kf["bodies"]["front_frame"]["pos"][2] != 0
+        ):
             bp = kf["bodies"]["back_plate"]["pos"]
             ff = kf["bodies"]["front_frame"]["pos"]
             kf["bodies"]["back_plate"]["pos"] = ff
             kf["bodies"]["front_frame"]["pos"] = bp
+            swapped += 1
+    assert swapped > 0
     ok_bad, bad_cols = verify_exploded_track_no_intersection(stack.parts, bad_tr, samples=100)
     assert not ok_bad and len(bad_cols) > 0
 

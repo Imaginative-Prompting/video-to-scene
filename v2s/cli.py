@@ -3,6 +3,7 @@
   v2s stages                         the ten stages and which are built
   v2s run <project> [--from N] [--to N] [--force] [--threads N]
   v2s status <project>               each stage's last verdict
+  v2s serve <project> [--port 7441]  serve stage 8 viewer on 127.0.0.1 only
   v2s sample verify <sample dir>     check a sample's media against its sha256 manifest
 """
 from __future__ import annotations
@@ -37,6 +38,11 @@ def cmd_status(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    from v2s.stages.s08_app.server import run_server
+    return run_server(args.project, port=args.port)
+
+
 def cmd_sample_verify(args) -> int:
     root = Path(args.sample).resolve()
     manifest = read_json(root / "sample.json")
@@ -68,6 +74,10 @@ def main(argv=None) -> int:
     s = sub.add_parser("status", help="each stage's last verdict")
     s.add_argument("project")
     s.set_defaults(fn=cmd_status)
+    sv = sub.add_parser("serve", help="serve a project's stage 8 viewer on 127.0.0.1 only")
+    sv.add_argument("project", help="project folder or packaged stage 8 app directory")
+    sv.add_argument("--port", type=int, default=7441, help="localhost port (default 7441)")
+    sv.set_defaults(fn=cmd_serve)
     sm = sub.add_parser("sample", help="sample data")
     smsub = sm.add_subparsers(dest="sample_cmd", required=True)
     v = smsub.add_parser("verify", help="check a sample's media against its manifest")
