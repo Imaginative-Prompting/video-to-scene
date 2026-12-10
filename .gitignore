@@ -7,6 +7,8 @@
 *.heic
 *.HEIC
 samples/*/media/
+samples/planar-maze-synthetic/maps/
+samples/planar-maze-synthetic/model/
 work/
 runs/
 
